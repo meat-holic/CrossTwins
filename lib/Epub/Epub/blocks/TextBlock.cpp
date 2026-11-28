@@ -6,6 +6,7 @@
 #include <Memory.h>
 #include <MemoryManager.h>
 #include <Serialization.h>
+#include <Utf8.h>
 
 #include <cstring>
 #include <string_view>
@@ -187,6 +188,19 @@ bool TextBlock::hasRuby() const {
   return false;
 }
 
+bool TextBlock::hasVisibleText() const {
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const auto* cursor = reinterpret_cast<const unsigned char*>(wordText(i));
+    while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+      const bool whitespace = cp == 0x20 || (cp >= 0x09 && cp <= 0x0D) || cp == 0xA0 ||
+                              (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F ||
+                              cp == 0x205F || cp == 0x3000;
+      if (!whitespace) return true;
+    }
+  }
+  return false;
+}
+
 bool TextBlock::setWordFonts(const uint8_t* slots, const int32_t (&fonts)[MAX_WORD_FONTS]) {
   wordFontData = makeUniqueNoThrow<uint8_t[]>(sizeof(fonts) + numWords);
   if (!wordFontData) return false;
@@ -231,7 +245,93 @@ int TextBlock::extraAscent(const GfxRenderer& renderer, const int sectionFontId)
          renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
 }
 
-void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y) const {
+void TextBlock::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int y, int& top,
+                          int& bottom) const {
+  if (!isValid || numWords == 0) {
+    top = bottom = y;
+    return;
+  }
+
+  const int fontId = renderFontId(renderer, blockFontId(sectionFontId), sectionFontId);
+  const int ascender = lineAscent(renderer, sectionFontId);
+  const int blockAscender = renderer.getFontAscenderSize(fontId);
+  const int rubyShift = getRubyShift(ascender);
+  top = y;
+  bottom = y;
+  bool hasUnmeasuredGlyph = false;
+
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const int wordFont = renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId);
+    const int wordAscender = renderer.getFontAscenderSize(wordFont);
+    const EpdFontFamily::Style style = wordStyle(i);
+    int wordY = y + rubyShift + (ascender - wordAscender);
+    if ((style & EpdFontFamily::SUP) != 0) {
+      wordY -= ascender * 2 / 5;
+    } else if ((style & EpdFontFamily::SUB) != 0) {
+      wordY += ascender / 4;
+    }
+
+    const int scale256 = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0
+                             ? 128
+                             : ((style & EpdFontFamily::SMALL_CAPS) != 0 ? 192 : 256);
+    const char* renderedWord = displayForm(i);
+    if (!renderedWord) renderedWord = wordText(i);
+    const auto* cursor = reinterpret_cast<const unsigned char*>(renderedWord);
+    bool wordMeasured = false;
+    while (const uint32_t sourceCp = utf8NextCodepoint(&cursor)) {
+      const uint32_t cp = (style & EpdFontFamily::SMALL_CAPS) != 0 ? utf8SmallCapsUpper(sourceCp) : sourceCp;
+      int32_t advanceFP = 0;
+      int glyphTop = 0;
+      int glyphHeight = 0;
+      if (!renderer.getCodepointMetrics(wordFont, cp, style, advanceFP, glyphTop, glyphHeight)) {
+        hasUnmeasuredGlyph = true;
+        continue;
+      }
+
+      const int baseline = wordY + renderer.getFontAscenderSize(wordFont);
+      const int scaledTop = glyphTop * scale256 / 256;
+      const int scaledHeight = (glyphHeight * scale256 + 255) / 256;
+      top = std::min(top, baseline - scaledTop - 1);
+      bottom = std::max(bottom, baseline - scaledTop + scaledHeight + 1);
+      wordMeasured = true;
+    }
+    if (!wordMeasured) hasUnmeasuredGlyph = true;
+
+    if ((style & EpdFontFamily::UNDERLINE) != 0) bottom = std::max(bottom, wordY + wordAscender + 3);
+
+    if (!rubyTexts.empty() && i < rubyTexts.size() && !rubyTexts[i].empty() &&
+        (style & EpdFontFamily::RUBY_CONTINUE) == 0) {
+      const int rubyY = wordY - ascender;
+      const int rubyBaseline = rubyY + renderer.getFontAscenderSize(fontId);
+      const auto* rubyCursor = reinterpret_cast<const unsigned char*>(rubyTexts[i].c_str());
+      bool rubyMeasured = false;
+      while (const uint32_t cp = utf8NextCodepoint(&rubyCursor)) {
+        int32_t advanceFP = 0;
+        int glyphTop = 0;
+        int glyphHeight = 0;
+        if (!renderer.getCodepointMetrics(fontId, cp, EpdFontFamily::SUP, advanceFP, glyphTop, glyphHeight)) {
+          hasUnmeasuredGlyph = true;
+          continue;
+        }
+        const int scaledTop = glyphTop / 2;
+        const int scaledHeight = (glyphHeight + 1) / 2;
+        top = std::min(top, rubyBaseline - scaledTop - 1);
+        bottom = std::max(bottom, rubyBaseline - scaledTop + scaledHeight + 1);
+        rubyMeasured = true;
+      }
+      if (!rubyMeasured) hasUnmeasuredGlyph = true;
+    }
+  }
+
+  if (hasUnmeasuredGlyph) {
+    top = std::min(top, y - blockAscender);
+    bottom =
+        std::max(bottom, y + renderer.getLineHeight(fontId) + extraAscent(renderer, sectionFontId) + rubyShift + 3);
+  }
+}
+
+void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y,
+                       const bool black) const {
   if (!isValid) {
     LOG_ERR("TXB", "Render skipped: invalid block");
     return;
@@ -348,7 +448,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
 
   const auto flushDecoration = [&](DecorationLineTracker& line) {
     if (line.active()) {
-      renderer.drawLine(line.startX, line.yPos, line.endX, line.yPos, 2, true);
+      renderer.drawLine(line.startX, line.yPos, line.endX, line.yPos, 2, black);
       line.reset();
     }
   };
@@ -404,22 +504,22 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
       const bool rtl = BidiUtils::startsWithRtl(word);
       const int prefixX = drawX + (rtl ? focusSplitXArr[i] : 0);
       const int suffixX = drawX + (rtl ? 0 : focusSplitXArr[i]);
-      renderer.drawText(wordFont, prefixX, wordY, boldBuf, true, boldStyle, baseDir, tracking);
-      renderer.drawText(wordFont, suffixX, wordY, word + boldLen, true, currentStyle, baseDir, tracking);
+      renderer.drawText(wordFont, prefixX, wordY, boldBuf, black, boldStyle, baseDir, tracking);
+      renderer.drawText(wordFont, suffixX, wordY, word + boldLen, black, currentStyle, baseDir, tracking);
     } else {
-      renderer.drawText(wordFont, drawX, wordY, laidOut, true, currentStyle, baseDir, tracking);
+      renderer.drawText(wordFont, drawX, wordY, laidOut, black, currentStyle, baseDir, tracking);
     }
 
     // Horizontal ruby text rendering
     if (blockHasRuby && i < rubyTexts.size() && !rubyTexts[i].empty() &&
         (wordStyle(i) & EpdFontFamily::RUBY_CONTINUE) == 0) {
       if (scanning) {
-        renderer.drawText(fontId, 0, 0, rubyTexts[i].c_str(), true, EpdFontFamily::SUP);
+        renderer.drawText(fontId, 0, 0, rubyTexts[i].c_str(), black, EpdFontFamily::SUP);
       } else {
         const int rubyY = wordY - ascender;
         const RubyDrawInfo& ruby = rubies[i];
         if (ruby.spread == 0) {
-          renderer.drawText(fontId, ruby.x, rubyY, rubyTexts[i].c_str(), true, EpdFontFamily::SUP, ruby.baseDir,
+          renderer.drawText(fontId, ruby.x, rubyY, rubyTexts[i].c_str(), black, EpdFontFamily::SUP, ruby.baseDir,
                             tracking);
         } else {
           // The edge gap is capped (see layout), so the remaining space is split evenly over the n-1
@@ -433,7 +533,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
             const int tokenIndex = ruby.baseDir == BidiUtils::BidiBaseDir::RTL ? n - 1 - k : k;
             rubyToken(ruby.text, ruby.breaks, static_cast<size_t>(tokenIndex), tok);
             const int gx = ruby.x + pen + ruby.edge + (innerTotal * k + (n - 1) / 2) / (n - 1);
-            renderer.drawText(fontId, gx, rubyY, tok.c_str(), true, EpdFontFamily::SUP, ruby.baseDir, tracking);
+            renderer.drawText(fontId, gx, rubyY, tok.c_str(), black, EpdFontFamily::SUP, ruby.baseDir, tracking);
             pen += renderer.getTextAdvanceX(fontId, tok.c_str(), EpdFontFamily::SUP, tracking);
           }
         }
@@ -514,7 +614,8 @@ bool TextBlock::serialize(HalFile& file) const {
   // per-word arrays and the text blob.
   serialization::writePod(file, numWords);
   serialization::writePod(file,
-                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0)));
+                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0) |
+                                               (blockStyle.keepWithNext ? FLAG_HEADING : 0)));
   serialization::writePod(file, textBytes);
   serialization::writePod(file, paragraphStartWord);
   if (displayPresent) {
@@ -579,7 +680,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   if (hasDisplay) {
     serialization::readPod(file, displayBytes);
   }
-  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY)) != 0 || (hasDisplay && wc == 0)) {
+  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY | FLAG_HEADING)) != 0 || (hasDisplay && wc == 0)) {
     LOG_ERR("TXB", "Deserialization failed: bad flags 0x%02X", flags);
     return nullptr;
   }
@@ -606,6 +707,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   block->displayBytes = displayBytes;
   block->focusPresent = (flags & FLAG_FOCUS) != 0;
   block->displayPresent = hasDisplay;
+  block->blockStyle.keepWithNext = (flags & FLAG_HEADING) != 0;
 
   if (wc > 0) {
     const size_t size = arenaSize(wc, block->focusPresent, textBytes, hasDisplay, displayBytes);

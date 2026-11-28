@@ -1,4 +1,5 @@
 #pragma once
+#include <GuidelinePattern.h>
 #include <I18n.h>
 
 #include <algorithm>
@@ -30,6 +31,7 @@ class OptionPopup {
             std::function<void(int)> onSelect) {
     title = I18N.get(titleId);
     headline.clear();
+    patternPreview = false;
     ownedStrings.resize(optionCount);
     for (int i = 0; i < optionCount; i++) {
       ownedStrings[i] = I18N.get(optionIds[i]);
@@ -41,6 +43,7 @@ class OptionPopup {
             std::function<void(int)> onSelect) {
     title = titleStr;
     headline.clear();
+    patternPreview = false;
     ownedStrings.resize(optionCount);
     for (int i = 0; i < optionCount; i++) {
       ownedStrings[i] = options[i];
@@ -67,7 +70,18 @@ class OptionPopup {
   void show(StrId titleId, std::vector<std::string> options, int currentIndex, std::function<void(int)> onSelect) {
     title = I18N.get(titleId);
     headline.clear();
+    patternPreview = false;
     ownedStrings = std::move(options);
+    activate(currentIndex, std::move(onSelect));
+  }
+
+  void showGuidelinePatterns(const char* titleStr, const StrId* patternIds, const int patternCount,
+                             const int currentIndex, std::function<void(int)> onSelect) {
+    title = titleStr;
+    headline.clear();
+    patternPreview = true;
+    ownedStrings.resize(patternCount);
+    for (int i = 0; i < patternCount; ++i) ownedStrings[i] = I18N.get(patternIds[i]);
     activate(currentIndex, std::move(onSelect));
   }
 
@@ -224,7 +238,9 @@ class OptionPopup {
     props.padding = fui::Insets{innerPadding, innerPadding, innerPadding, innerPadding};
     props.gap = static_cast<int16_t>(metrics.optionPopupItemSpacing);
     // Rounded invert-fill themes use a black pill, not the default gray focus cursor.
-    if (theme.listSelectionStyle == fui::SelectionStyle::InvertFill && theme.listRowRadius > 0) {
+    const bool blackFocusedButton =
+        theme.listSelectionStyle == fui::SelectionStyle::InvertFill && theme.listRowRadius > 0;
+    if (blackFocusedButton) {
       props.buttonStyles = fui::defaultButtonStyles();
       props.buttonStyles.focused = props.buttonStyles.selected;
       fui::setStyleRadius(props.buttonStyles, theme.listRowRadius);
@@ -275,6 +291,28 @@ class OptionPopup {
     // option buttons win inside the dialog and the guard absorbs the rest.
     frame.hit(dialogRect, ACTION_CHROME, 0, fui::InputTouch);
     fui::optionDialog(frame, dialogRect, props);
+    if (patternPreview) {
+      const fui::Rect content = dialogRect.inset(props.padding);
+      int buttonsWidth = content.width;
+      if (visibleCount < count) buttonsWidth -= 4 + props.gap;
+      const int buttonsHeight = visibleCount * props.buttonHeight + (visibleCount - 1) * props.gap;
+      const int buttonsY = content.bottom() - buttonsHeight;
+      const int sampleInset = 8;
+      const int sampleX = content.x + buttonsWidth * 2 / 3;
+      const int sampleWidth = std::max(0, content.x + buttonsWidth - sampleX - sampleInset);
+      for (int row = 0; row < visibleCount; ++row) {
+        const int pattern = firstOption + row;
+        const int lineHeight = pattern == 1 ? 2 : 1;
+        const int lineY = buttonsY + row * (props.buttonHeight + props.gap) + (props.buttonHeight - lineHeight) / 2;
+        const auto color = blackFocusedButton && pattern == selected ? fui::Color::White : fui::Color::Black;
+        forEachGuidelineSegment(sampleWidth, static_cast<uint8_t>(pattern),
+                                [&](const int offset, const int length, const int thickness) {
+                                  target.fill(fui::Rect{fui::clampI16(sampleX + offset), fui::clampI16(lineY),
+                                                        fui::clampI16(length), fui::clampI16(thickness)},
+                                              fui::Paint::solid(color));
+                                });
+      }
+    }
     if (visibleCount < count) {
       constexpr int16_t barWidth = 4;
       const int trackHeight = visibleCount * (props.buttonHeight + props.gap) - props.gap;
@@ -331,6 +369,7 @@ class OptionPopup {
   }
 
   bool active = false;
+  bool patternPreview = false;
   std::string title;
   std::string headline;
   std::string message;

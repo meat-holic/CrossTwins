@@ -42,20 +42,51 @@ class GfxRenderer {
   bool isFontCacheScanning() const { return false; }
   mutable int lastLineY = -1;
   mutable int drawnLineCount = 0;
+  mutable size_t codepointMetricCalls = 0;
+  int codepointMetricTop = 10;
+  int codepointMetricHeight = 10;
   void drawLine(int, int y, int, int, int, bool) const {
     lastLineY = y;
     ++drawnLineCount;
   }
   mutable std::string boxPaints;
-  void fillRect(int, int, int, int, bool = true) const { boxPaints += 'b'; }
+  struct FillRect {
+    int x;
+    int y;
+    int width;
+    int height;
+  };
+  mutable std::vector<FillRect> fillRects;
+  void fillRect(int x, int y, int width, int height, bool = true) const {
+    boxPaints += 'b';
+    fillRects.push_back({x, y, width, height});
+  }
   void fillRectDither(int, int, int, int, Color) const { boxPaints += 's'; }
   // Fixture glyphs: 8 px advance, capitals 10 px tall.
   int drawScaledCodepoint(int, uint32_t, EpdFontFamily::Style, int, int, int scale256) const {
     return 8 * scale256 / 256;
   }
   bool getCodepointMetrics(int, uint32_t, EpdFontFamily::Style, int32_t& advanceFP, int& top) const {
+    ++codepointMetricCalls;
     advanceFP = 8 << 4;
-    top = 10;
+    top = codepointMetricTop;
+    return true;
+  }
+  bool getCodepointMetrics(int, uint32_t, EpdFontFamily::Style, int32_t& advanceFP, int& top, int& height) const {
+    ++codepointMetricCalls;
+    advanceFP = 8 << 4;
+    top = codepointMetricTop;
+    height = codepointMetricHeight;
+    return true;
+  }
+  bool getCodepointMetrics(int, uint32_t, EpdFontFamily::Style, int32_t& advanceFP, int& top, int& height, int& left,
+                           int& width) const {
+    ++codepointMetricCalls;
+    advanceFP = 8 << 4;
+    top = codepointMetricTop;
+    height = codepointMetricHeight;
+    left = 0;
+    width = 8;
     return true;
   }
   struct LaidOutText {
@@ -67,12 +98,13 @@ class GfxRenderer {
     std::string text;
     EpdFontFamily::Style style;
     BidiUtils::BidiBaseDir direction;
+    bool black;
   };
   // Every string drawText received, in order (a laid-out word's display form when it has one).
   mutable std::vector<TextDraw> textDraws;
-  void drawText(int, int x, int, const char* text, bool, EpdFontFamily::Style style,
+  void drawText(int, int x, int, const char* text, bool black, EpdFontFamily::Style style,
                 BidiUtils::BidiBaseDir direction = BidiUtils::BidiBaseDir::AUTO, int8_t = 0) const {
-    textDraws.push_back({x, text, style, direction});
+    textDraws.push_back({x, text, style, direction, black});
   }
   void drawText(int font, int x, int y, const LaidOutText& text, bool black, EpdFontFamily::Style style,
                 BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO, int8_t tracking = 0) const {

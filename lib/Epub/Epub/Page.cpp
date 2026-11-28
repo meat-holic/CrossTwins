@@ -1,6 +1,7 @@
 #include "Page.h"
 
 #include <GfxRenderer.h>
+#include <GuidelinePattern.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <Serialization.h>
@@ -67,6 +68,11 @@ void drawBorderEdge(const GfxRenderer& renderer, const int x, const int y, const
 
 void PageLine::render(GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset) {
   block->render(renderer, fontId, xPos + xOffset, yPos + yOffset);
+}
+
+void PageLine::renderInverted(const GfxRenderer& renderer, const int fontId, const int xOffset,
+                              const int yOffset) const {
+  block->render(renderer, fontId, xPos + xOffset, yPos + yOffset, false);
 }
 
 bool PageLine::serialize(HalFile& file) {
@@ -190,6 +196,70 @@ void PageDropCap::render(GfxRenderer& renderer, const int sectionFontId, const i
   }
 }
 
+void PageDropCap::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int yOffset, int& top,
+                            int& bottom) const {
+  const int drawFontId = renderer.ensureFontLoaded(fontId) ? fontId : sectionFontId;
+  const int baseline = yPos + yOffset;
+  top = baseline;
+  bottom = baseline;
+  bool hasUnmeasuredGlyph = false;
+  const auto* cursor = reinterpret_cast<const unsigned char*>(text);
+  while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+    int32_t advanceFP = 0;
+    int glyphTop = 0;
+    int glyphHeight = 0;
+    if (!renderer.getCodepointMetrics(drawFontId, cp, style, advanceFP, glyphTop, glyphHeight)) {
+      hasUnmeasuredGlyph = true;
+      continue;
+    }
+    const int scaledTop = glyphTop * scale256 / 256;
+    const int scaledHeight = (glyphHeight * scale256 + 255) / 256;
+    top = std::min(top, baseline - scaledTop - 1);
+    bottom = std::max(bottom, baseline - scaledTop + scaledHeight + 1);
+  }
+
+  if (hasUnmeasuredGlyph || top == baseline) {
+    const int ascent = renderer.getFontAscenderSize(drawFontId);
+    const int scaledAscent = (ascent * scale256 + 255) / 256;
+    top = std::min(top, baseline - scaledAscent - 1);
+    bottom = std::max(bottom, baseline + 1);
+  }
+}
+
+void PageDropCap::horizontalInkBounds(const GfxRenderer& renderer, const int sectionFontId, const int xOffset,
+                                      int& left, int& right) const {
+  const int drawFontId = renderer.ensureFontLoaded(fontId) ? fontId : sectionFontId;
+  int penX = xPos + xOffset;
+  left = penX;
+  right = penX;
+  bool hasGlyph = false;
+  const auto* cursor = reinterpret_cast<const unsigned char*>(text);
+  while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+    int32_t advanceFP = 0;
+    int glyphTop = 0;
+    int glyphHeight = 0;
+    int glyphLeft = 0;
+    int glyphWidth = 0;
+    if (!renderer.getCodepointMetrics(drawFontId, cp, style, advanceFP, glyphTop, glyphHeight, glyphLeft, glyphWidth)) {
+      continue;
+    }
+
+    if (glyphWidth > 0 && glyphHeight > 0) {
+      const int scaledLeft = penX + glyphLeft * scale256 / 256;
+      const int scaledRight = scaledLeft + (glyphWidth * scale256 + 255) / 256;
+      if (!hasGlyph) {
+        left = scaledLeft;
+        right = scaledRight;
+        hasGlyph = true;
+      } else {
+        left = std::min(left, scaledLeft);
+        right = std::max(right, scaledRight);
+      }
+    }
+    penX += fp4::toPixel(advanceFP * scale256 / 256);
+  }
+}
+
 bool PageDropCap::serialize(HalFile& file) {
   serialization::writePod(file, xPos);
   serialization::writePod(file, yPos);
@@ -295,6 +365,354 @@ void Page::render(GfxRenderer& renderer, const int fontId, const int xOffset, co
   renderFilteredPageElements(elements, renderer, fontId, xOffset, yOffset, isBorderBox);
   renderFilteredPageElements(elements, renderer, fontId, xOffset, yOffset,
                              [](const PageElement& element) { return !isBorderBox(element); });
+}
+
+namespace {
+
+void pageLineInkBounds(const PageLine& line, const GfxRenderer& renderer, const int fontId, const int yOffset,
+                       const PageRenderAssistance& assistance, const size_t lineIndex, int& top, int& bottom) {
+  if (assistance.lineInkBounds && lineIndex < assistance.lineInkBoundsCount) {
+    top = assistance.lineInkBounds[lineIndex].top;
+    bottom = assistance.lineInkBounds[lineIndex].bottom;
+    return;
+  }
+  line.getBlock()->inkBounds(renderer, fontId, line.yPos + yOffset, top, bottom);
+}
+
+bool lineHasOverlayObstacle(const std::vector<std::unique_ptr<PageElement>>& elements, const PageLine& line,
+                            const int xOffset, const int yOffset, const int top, const int bottom, const int bodyX,
+                            const int bodyWidth) {
+  const int bodyRight = bodyX + bodyWidth;
+  for (const auto& element : elements) {
+    if (element.get() == &line) continue;
+    if (element->getTag() == TAG_PageImage) {
+      const auto& image = static_cast<const PageImage&>(*element);
+      const int left = element->xPos + xOffset;
+      const int right = left + image.getImageBlock().getWidth();
+      const int imageTop = element->yPos + yOffset;
+      const int imageBottom = imageTop + image.getImageBlock().getHeight();
+      if (left < bodyRight && right > bodyX && imageTop < bottom && imageBottom > top) return true;
+    }
+  }
+  return false;
+}
+
+bool isEligibleBodyLine(const std::vector<std::unique_ptr<PageElement>>& elements, const PageLine& line,
+                        const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                        const PageRenderAssistance& assistance, const size_t lineIndex) {
+  const TextBlock& block = *line.getBlock();
+  if (!block.valid() || block.isHeading() || !block.hasVisibleText() || assistance.bodyWidth <= 0 ||
+      assistance.bodyHeight <= 0) {
+    return false;
+  }
+
+  int top = 0;
+  int bottom = 0;
+  pageLineInkBounds(line, renderer, fontId, yOffset, assistance, lineIndex, top, bottom);
+  const int bodyTop = std::clamp(assistance.bodyY, 0, renderer.getScreenHeight());
+  const int bodyBottom = std::clamp(assistance.bodyY + assistance.bodyHeight, bodyTop, renderer.getScreenHeight());
+  if (bottom <= top) return false;
+  const int visibleTop = std::max(top, bodyTop);
+  const int visibleBottom = std::min(bottom, bodyBottom);
+  if (visibleBottom <= visibleTop) return false;
+  return !lineHasOverlayObstacle(elements, line, xOffset, yOffset, visibleTop, visibleBottom, assistance.bodyX,
+                                 assistance.bodyWidth);
+}
+
+bool isTrackableBodyLine(const std::vector<std::unique_ptr<PageElement>>& elements, const PageLine& line,
+                         const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                         const PageRenderAssistance& assistance, size_t lineIndex);
+
+const PageLine* bodyLineAt(const std::vector<std::unique_ptr<PageElement>>& elements, const GfxRenderer& renderer,
+                           const int fontId, const int xOffset, const int yOffset,
+                           const PageRenderAssistance& assistance, const int index, size_t* lineIndexOut = nullptr) {
+  if (index < 0) return nullptr;
+  int current = 0;
+  size_t lineIndex = 0;
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const auto& line = static_cast<const PageLine&>(*element);
+    const size_t currentLineIndex = lineIndex++;
+    if (!isTrackableBodyLine(elements, line, renderer, fontId, xOffset, yOffset, assistance, currentLineIndex))
+      continue;
+    if (current++ == index) {
+      if (lineIndexOut) *lineIndexOut = currentLineIndex;
+      return &line;
+    }
+  }
+  return nullptr;
+}
+
+void drawGuidelinePatternAvoidingDropCaps(const std::vector<std::unique_ptr<PageElement>>& elements,
+                                          const GfxRenderer& renderer, const int fontId, const int xOffset,
+                                          const int yOffset, const int x, const int y, const int width,
+                                          const uint8_t pattern) {
+  if (width <= 0) return;
+  const int lineThickness = pattern == 1 ? 2 : 1;
+  int cursor = 0;
+  while (cursor < width) {
+    int nearestObstacle = width;
+    int coveringObstacleEnd = cursor;
+    for (const auto& element : elements) {
+      if (element->getTag() != TAG_PageDropCap) continue;
+      const auto& dropCap = static_cast<const PageDropCap&>(*element);
+      int dropTop = 0;
+      int dropBottom = 0;
+      dropCap.inkBounds(renderer, fontId, yOffset, dropTop, dropBottom);
+      if (dropTop >= y + lineThickness || dropBottom <= y) continue;
+
+      int dropLeft = 0;
+      int dropRight = 0;
+      dropCap.horizontalInkBounds(renderer, fontId, xOffset, dropLeft, dropRight);
+      dropLeft = std::max(0, dropLeft - 1 - x);
+      dropRight = std::min(width, dropRight + 1 - x);
+      if (dropLeft <= cursor && dropRight > cursor) {
+        coveringObstacleEnd = std::max(coveringObstacleEnd, dropRight);
+      } else if (dropLeft > cursor) {
+        nearestObstacle = std::min(nearestObstacle, dropLeft);
+      }
+    }
+
+    if (coveringObstacleEnd > cursor) {
+      cursor = std::min(width, coveringObstacleEnd);
+      continue;
+    }
+
+    const int visibleEnd = std::min(width, nearestObstacle);
+    forEachGuidelineSegmentRange(width, pattern, cursor, visibleEnd,
+                                 [&](const int offset, const int length, const int thickness) {
+                                   renderer.fillRect(x + offset, y, length, thickness, true);
+                                 });
+    cursor = visibleEnd;
+  }
+}
+
+bool guidelineYForLine(const std::vector<std::unique_ptr<PageElement>>& elements, const PageLine& line,
+                       const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                       const PageRenderAssistance& assistance, const size_t lineIndex, int& guidelineY) {
+  constexpr int MAX_GUIDELINE_GAP = 8;
+  int inkTop = 0;
+  int inkBottom = 0;
+  pageLineInkBounds(line, renderer, fontId, yOffset, assistance, lineIndex, inkTop, inkBottom);
+  const int bodyBottom = std::clamp(assistance.bodyY + assistance.bodyHeight, 0, renderer.getScreenHeight());
+  int safeBottom = std::min(bodyBottom, inkBottom + MAX_GUIDELINE_GAP);
+  int gapStart = inkBottom + 1;
+  const int screenWidth = renderer.getScreenWidth();
+  const int guidelineLeft = std::clamp(assistance.bodyX - 1, 0, screenWidth);
+  const int guidelineRight = std::clamp(assistance.bodyX + assistance.bodyWidth + 1, guidelineLeft, screenWidth);
+
+  size_t otherLineIndex = 0;
+  for (const auto& element : elements) {
+    if (element->getTag() == TAG_PageLine) {
+      const size_t currentLineIndex = otherLineIndex++;
+      if (element.get() == &line) continue;
+      int obstacleTop = 0;
+      int obstacleBottom = 0;
+      const auto& other = static_cast<const PageLine&>(*element);
+      pageLineInkBounds(other, renderer, fontId, yOffset, assistance, currentLineIndex, obstacleTop, obstacleBottom);
+      if (obstacleBottom <= gapStart) continue;
+      if (obstacleTop < gapStart) {
+        gapStart = obstacleBottom;
+      } else {
+        safeBottom = std::min(safeBottom, obstacleTop);
+      }
+      continue;
+    }
+    int obstacleTop = 0;
+    int obstacleBottom = 0;
+    if (element->getTag() == TAG_PageImage) {
+      const auto& image = static_cast<const PageImage&>(*element);
+      const int left = element->xPos + xOffset;
+      const int right = left + image.getImageBlock().getWidth();
+      if (left >= guidelineRight || right <= guidelineLeft) continue;
+      obstacleTop = element->yPos + yOffset;
+      obstacleBottom = obstacleTop + image.getImageBlock().getHeight();
+    } else if (element->getTag() == TAG_PageHorizontalRule) {
+      const auto& rule = static_cast<const PageHorizontalRule&>(*element);
+      obstacleTop = element->yPos + yOffset;
+      obstacleBottom = rule.bottomY(yOffset);
+    } else {
+      continue;
+    }
+
+    if (obstacleBottom <= gapStart) continue;
+    if (obstacleTop < gapStart) {
+      gapStart = obstacleBottom;
+    } else {
+      safeBottom = std::min(safeBottom, obstacleTop);
+    }
+  }
+
+  const int thickness = assistance.guidelinePattern == 1 ? 2 : 1;
+  const int available = safeBottom - gapStart;
+  if (available < thickness) return false;
+
+  const int centeredY = gapStart + (available - thickness) / 2;
+  const int requestedOffset = std::clamp<int>(assistance.guidelinePosition, 1, 5) - 3;
+  guidelineY = std::clamp(centeredY + requestedOffset, gapStart, safeBottom - thickness);
+  return true;
+}
+
+bool trackingBandForLine(const std::vector<std::unique_ptr<PageElement>>& elements, const PageLine& line,
+                         const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                         const PageRenderAssistance& assistance, const size_t lineIndex, int& bandTop,
+                         int& bandBottom) {
+  int inkTop = 0;
+  int inkBottom = 0;
+  pageLineInkBounds(line, renderer, fontId, yOffset, assistance, lineIndex, inkTop, inkBottom);
+  const int bodyTop = std::clamp(assistance.bodyY, 0, renderer.getScreenHeight());
+  const int bodyBottom = std::clamp(assistance.bodyY + assistance.bodyHeight, bodyTop, renderer.getScreenHeight());
+  bandTop = std::max(bodyTop, inkTop - 1);
+  bandBottom = std::min(bodyBottom, inkBottom + 1);
+
+  size_t otherLineIndex = 0;
+  for (const auto& element : elements) {
+    if (element->getTag() == TAG_PageLine) {
+      const size_t currentLineIndex = otherLineIndex++;
+      if (element.get() == &line) continue;
+      int obstacleTop = 0;
+      int obstacleBottom = 0;
+      const auto& other = static_cast<const PageLine&>(*element);
+      pageLineInkBounds(other, renderer, fontId, yOffset, assistance, currentLineIndex, obstacleTop, obstacleBottom);
+      if (obstacleTop < inkBottom && obstacleBottom > inkTop) return false;
+      if (obstacleBottom <= inkTop) bandTop = std::max(bandTop, obstacleBottom);
+      if (obstacleTop >= inkBottom) bandBottom = std::min(bandBottom, obstacleTop);
+      continue;
+    }
+    int obstacleTop = 0;
+    int obstacleBottom = 0;
+    if (element->getTag() == TAG_PageImage) {
+      const auto& image = static_cast<const PageImage&>(*element);
+      const int left = element->xPos + xOffset;
+      const int right = left + image.getImageBlock().getWidth();
+      if (left >= assistance.bodyX + assistance.bodyWidth || right <= assistance.bodyX) continue;
+      obstacleTop = element->yPos + yOffset;
+      obstacleBottom = obstacleTop + image.getImageBlock().getHeight();
+      if (obstacleTop < bandBottom && obstacleBottom > bandTop) return false;
+    } else if (element->getTag() == TAG_PageDropCap) {
+      const auto& dropCap = static_cast<const PageDropCap&>(*element);
+      int obstacleLeft = 0;
+      int obstacleRight = 0;
+      dropCap.inkBounds(renderer, fontId, yOffset, obstacleTop, obstacleBottom);
+      dropCap.horizontalInkBounds(renderer, fontId, xOffset, obstacleLeft, obstacleRight);
+      if (obstacleLeft < assistance.bodyX + assistance.bodyWidth && obstacleRight > assistance.bodyX &&
+          obstacleTop < bandBottom && obstacleBottom > bandTop) {
+        return false;
+      }
+    } else if (element->getTag() == TAG_PageHorizontalRule) {
+      const auto& rule = static_cast<const PageHorizontalRule&>(*element);
+      if (rule.intersectsY(bandTop, bandBottom, yOffset)) return false;
+    }
+  }
+
+  if (bandBottom <= bandTop || lineHasOverlayObstacle(elements, line, xOffset, yOffset, bandTop, bandBottom,
+                                                      assistance.bodyX, assistance.bodyWidth)) {
+    return false;
+  }
+  return true;
+}
+
+bool isTrackableBodyLine(const std::vector<std::unique_ptr<PageElement>>& elements, const PageLine& line,
+                         const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                         const PageRenderAssistance& assistance, const size_t lineIndex) {
+  if (!isEligibleBodyLine(elements, line, renderer, fontId, xOffset, yOffset, assistance, lineIndex)) return false;
+  int bandTop = 0;
+  int bandBottom = 0;
+  return trackingBandForLine(elements, line, renderer, fontId, xOffset, yOffset, assistance, lineIndex, bandTop,
+                             bandBottom);
+}
+
+}  // namespace
+
+size_t Page::lineCount() const {
+  return static_cast<size_t>(std::count_if(elements.begin(), elements.end(),
+                                           [](const auto& element) { return element->getTag() == TAG_PageLine; }));
+}
+
+void Page::fillLineInkBounds(const GfxRenderer& renderer, const int fontId, const int yOffset,
+                             PageLineInkBounds* bounds, const size_t capacity) const {
+  if (!bounds) return;
+  size_t lineIndex = 0;
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    if (lineIndex >= capacity) return;
+    int top = 0;
+    int bottom = 0;
+    const auto& line = static_cast<const PageLine&>(*element);
+    line.getBlock()->inkBounds(renderer, fontId, line.yPos + yOffset, top, bottom);
+    bounds[lineIndex++] = {top, bottom};
+  }
+}
+
+int Page::bodyLineCount(const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                        const PageRenderAssistance& assistance) const {
+  int count = 0;
+  size_t lineIndex = 0;
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const size_t currentLineIndex = lineIndex++;
+    if (isTrackableBodyLine(elements, static_cast<const PageLine&>(*element), renderer, fontId, xOffset, yOffset,
+                            assistance, currentLineIndex)) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+void Page::renderWithAssistance(GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                                const PageRenderAssistance& assistance) const {
+  if (!assistance.guidelinesEnabled && assistance.lineTrackingIndex < 0) {
+    render(renderer, fontId, xOffset, yOffset);
+    return;
+  }
+
+  renderBoxBackgrounds(elements, renderer, xOffset, yOffset);
+  renderFilteredPageElements(elements, renderer, fontId, xOffset, yOffset, isBorderBox);
+
+  size_t selectedLineIndex = 0;
+  const PageLine* selected = bodyLineAt(elements, renderer, fontId, xOffset, yOffset, assistance,
+                                        assistance.lineTrackingIndex, &selectedLineIndex);
+  const int screenWidth = renderer.getScreenWidth();
+  const int bodyLeft = std::clamp(assistance.bodyX, 0, screenWidth);
+  const int bodyRight = std::clamp(assistance.bodyX + assistance.bodyWidth, bodyLeft, screenWidth);
+  int selectedTop = 0;
+  int selectedBottom = 0;
+  const bool hasSelectedBand = selected && bodyRight > bodyLeft &&
+                               trackingBandForLine(elements, *selected, renderer, fontId, xOffset, yOffset, assistance,
+                                                   selectedLineIndex, selectedTop, selectedBottom);
+
+  const int guidelineLeft = std::clamp(assistance.bodyX - 1, 0, screenWidth);
+  const int guidelineRight = std::clamp(assistance.bodyX + assistance.bodyWidth + 1, guidelineLeft, screenWidth);
+
+  for (const auto& element : elements) {
+    if (isBorderBox(*element)) continue;
+    if (element.get() == selected && hasSelectedBand) {
+      renderer.fillRect(bodyLeft, selectedTop, bodyRight - bodyLeft, selectedBottom - selectedTop, true);
+      selected->renderInverted(renderer, fontId, xOffset, yOffset);
+    } else {
+      element->render(renderer, fontId, xOffset, yOffset);
+    }
+  }
+
+  if (!assistance.guidelinesEnabled) return;
+  const uint8_t pattern = std::min<uint8_t>(assistance.guidelinePattern, 5);
+  PageRenderAssistance safeAssistance = assistance;
+  safeAssistance.guidelinePattern = pattern;
+  size_t lineIndex = 0;
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const auto& line = static_cast<const PageLine&>(*element);
+    const size_t currentLineIndex = lineIndex++;
+    if (!isEligibleBodyLine(elements, line, renderer, fontId, xOffset, yOffset, safeAssistance, currentLineIndex))
+      continue;
+    int lineY = 0;
+    if (!guidelineYForLine(elements, line, renderer, fontId, xOffset, yOffset, safeAssistance, currentLineIndex, lineY))
+      continue;
+    const int thickness = pattern == 1 ? 2 : 1;
+    if (lineY < 0 || lineY + thickness > renderer.getScreenHeight()) continue;
+    drawGuidelinePatternAvoidingDropCaps(elements, renderer, fontId, xOffset, yOffset, guidelineLeft, lineY,
+                                         guidelineRight - guidelineLeft, pattern);
+  }
 }
 
 void Page::renderImages(GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset) const {

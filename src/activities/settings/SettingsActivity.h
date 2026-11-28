@@ -65,6 +65,7 @@ struct SettingInfo {
   StrId category = StrId::STR_NONE_OPT;  // Category for web UI grouping
   bool obfuscated = false;               // Save/load via base64 obfuscation (passwords)
   bool inTextSettings = false;           // Surfaced in the Text Settings screen; hidden from the flat Reader list
+  uint8_t indentDepth = 0;               // Visual hierarchy in on-device settings lists
 
   bool webHidden = false;  // Persisted normally, but omitted from the generic Web Settings API
 
@@ -85,6 +86,11 @@ struct SettingInfo {
 
   SettingInfo& withTextSettings() {
     inTextSettings = true;
+    return *this;
+  }
+
+  SettingInfo& withIndentDepth(const uint8_t depth) {
+    indentDepth = depth;
     return *this;
   }
 
@@ -210,6 +216,7 @@ class SettingsActivity final : public UiListActivity {
   // Row structure (label/actionValue), rebuilt only when the setting list
   // changes; rowValues_ holds the live value text, refreshed every
   // buildScreen() by assigning into the existing strings.
+  std::vector<char> rowIndentStorage_;
   std::vector<std::string> rowValues_;
   std::vector<freeink::ui::ListItem> rowItems_;
 

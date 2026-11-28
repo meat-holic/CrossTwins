@@ -15,6 +15,7 @@
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
 #include "EpubReaderMenuActivity.h"
+#include "LineTrackingNavigation.h"
 #include "LinkNoteTitle.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
@@ -62,6 +63,17 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmSpine = -1;
   int idlePrewarmPage = -1;
   int idlePrewarmOffset = 0;
+  int lineTrackingSpine = -1;
+  int lineTrackingPage = -1;
+  int lineTrackingLineIndex = 0;
+  int lineTrackingLineCount = 0;
+  std::optional<LineTrackingDirection> pendingLineTrackingMove;
+  std::optional<LineTrackingDirection> pendingLineTrackingEntryDirection;
+  bool lineTrackingRuntimeEnabled = false;
+  std::unique_ptr<PageLineInkBounds[]> lineInkBoundsScratch;
+  size_t lineInkBoundsScratchCapacity = 0;
+  size_t failedLineInkBoundsCapacityRequest = 0;
+  bool lineInkBoundsScratchFailureLogged = false;
   unsigned long lastRenderCompleteMs = 0;
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
@@ -230,6 +242,8 @@ class EpubReaderActivity final : public ReaderActivity {
 
   void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginRight,
                       int orientedMarginBottom, int orientedMarginLeft);
+  void moveLineTracking(LineTrackingDirection direction);
+  bool hasAdjacentPage(bool isForward) const;
   bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
   void renderStatusBar() const;
   void applyOrientation(uint8_t orientation);

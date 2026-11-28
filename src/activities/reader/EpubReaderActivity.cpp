@@ -1090,6 +1090,74 @@ void EpubReaderActivity::loop() {
     return;
   }
 
+  if (pendingLineTrackingMove && !RenderLock::peek()) {
+    const auto direction = *pendingLineTrackingMove;
+    pendingLineTrackingMove.reset();
+    if (lineTrackingRuntimeEnabled && section && lineTrackingSpine == currentSpineIndex &&
+        lineTrackingPage == section->currentPage) {
+      moveLineTracking(direction);
+      return;
+    }
+  }
+
+  if (!turnGuardActive && pendingLineTrackingEntryDirection && lineTrackingRuntimeEnabled && section &&
+      lineTrackingSpine == currentSpineIndex && lineTrackingPage == section->currentPage &&
+      lineTrackingLineCount == 0 && !RenderLock::peek()) {
+    const auto direction = *pendingLineTrackingEntryDirection;
+    const bool forward = direction == LineTrackingDirection::Next;
+    if (hasAdjacentPage(forward) && pageTurn(forward)) {
+      pendingLineTrackingEntryDirection = direction;
+      requestUpdate();
+    } else {
+      pendingLineTrackingEntryDirection.reset();
+    }
+    return;
+  }
+
+  if (SETTINGS.lineTrackingEnabled && !mappedInput.hasRemoteClick()) {
+    const bool usePress = SETTINGS.longPressButtonBehavior == SETTINGS.OFF;
+    const bool frontMapping = SETTINGS.lineTrackingButtonMapping == 0;
+    const auto frontButtons = ReaderUtils::getFrontPageTurnButtons(mappedInput);
+    const auto previousButton = frontMapping ? frontButtons.previous : MappedInputManager::Button::PageBack;
+    const auto nextButton = frontMapping ? frontButtons.next : MappedInputManager::Button::PageForward;
+    bool previousLongPress = false;
+    bool nextLongPress = false;
+    const auto buttonTriggered = [&](const MappedInputManager::Button button, bool& longPress) {
+      if (usePress) return mappedInput.wasPressed(button);
+      longPress = mappedInput.wasLongPressed(button, ReaderUtils::SKIP_HOLD_MS);
+      return longPress || mappedInput.wasReleased(button);
+    };
+    const bool previousLine = buttonTriggered(previousButton, previousLongPress);
+    const bool nextLine = buttonTriggered(nextButton, nextLongPress);
+    if (previousLine || nextLine) {
+      const bool forward = nextLine;
+      const bool longPress = previousLongPress || nextLongPress;
+      if (longPress && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP) {
+        const bool succeeded = skipPages(forward ? 1 : -1);
+        notePageTurn(false, succeeded);
+        requestUpdate();
+        return;
+      }
+      if (longPress && SETTINGS.longPressButtonBehavior == SETTINGS.ORIENTATION_CHANGE) {
+        const uint8_t newOrientation =
+            forward ? (SETTINGS.orientation - 1 + SETTINGS.ORIENTATION_COUNT) % SETTINGS.ORIENTATION_COUNT
+                    : (SETTINGS.orientation + 1) % SETTINGS.ORIENTATION_COUNT;
+        applyOrientation(newOrientation);
+        requestUpdate();
+        return;
+      }
+
+      if (!lineTrackingRuntimeEnabled || !section || lineTrackingSpine != currentSpineIndex ||
+          lineTrackingPage != section->currentPage) {
+        requestUpdate();
+        return;
+      }
+
+      moveLineTracking(forward ? LineTrackingDirection::Next : LineTrackingDirection::Previous);
+      return;
+    }
+  }
+
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
   prevTriggered = prevTriggered || touch.prev;
   nextTriggered = nextTriggered || touch.next;
@@ -1543,6 +1611,8 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
 }
 
 bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
+  pendingLineTrackingMove.reset();
+  pendingLineTrackingEntryDirection.reset();
   if (!section) return false;
   // A "Bluetooth failed" note has been read: the page this turn paints shows the title again.
   bleturner::acknowledgeLinkNote();
@@ -1585,7 +1655,47 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   return false;
 }
 
+bool EpubReaderActivity::hasAdjacentPage(const bool isForward) const {
+  if (!section || !epub) return false;
+  if (isForward) {
+    return section->isBuilding() || static_cast<int>(section->currentPage) + 1 < static_cast<int>(section->pageCount) ||
+           currentSpineIndex + 1 < epub->getSpineItemsCount();
+  }
+  return section->currentPage > 0 || currentSpineIndex > 0;
+}
+
+void EpubReaderActivity::moveLineTracking(const LineTrackingDirection direction) {
+  {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (!lock.ownsLock()) {
+      pendingLineTrackingMove = direction;
+      return;
+    }
+    if (!lineTrackingRuntimeEnabled || !section || lineTrackingSpine != currentSpineIndex ||
+        lineTrackingPage != section->currentPage) {
+      return;
+    }
+
+    const LineTrackingStep step = lineTrackingStep(lineTrackingLineIndex, lineTrackingLineCount, direction);
+    if (!step.crossesPage) {
+      if (step.targetIndex != lineTrackingLineIndex) {
+        lineTrackingLineIndex = step.targetIndex;
+        lastPageTurnTime = millis();
+        requestUpdate();
+      }
+      return;
+    }
+  }
+
+  const bool forward = direction == LineTrackingDirection::Next;
+  if (!hasAdjacentPage(forward) || !pageTurn(forward)) return;
+  pendingLineTrackingEntryDirection = direction;
+  requestUpdate();
+}
+
 bool EpubReaderActivity::skipPages(int amount) {
+  pendingLineTrackingMove.reset();
+  pendingLineTrackingEntryDirection.reset();
   if (!section) return false;
   bleturner::acknowledgeLinkNote();
   if (amount > 0) {
@@ -2187,6 +2297,15 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     ~PxcSlotGuard() { ImageBlock::releaseRenderCache(); }
   } pxcSlotGuard;
 
+  PageRenderAssistance assistance;
+  assistance.guidelinesEnabled = SETTINGS.readingGuidelinesEnabled;
+  assistance.guidelinePattern = SETTINGS.readingGuidelinePattern;
+  assistance.guidelinePosition = SETTINGS.readingGuidelinePosition;
+  assistance.bodyX = orientedMarginLeft;
+  assistance.bodyY = orientedMarginTop;
+  assistance.bodyWidth = std::max(0, renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight);
+  assistance.bodyHeight = std::max(0, renderer.getScreenHeight() - orientedMarginTop - orientedMarginBottom);
+
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
   page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
@@ -2196,6 +2315,69 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   renderStatusBar();
   scope.endScanAndPrewarm();
   const auto tPrewarm = millis();
+
+  const bool assistanceEnabled = assistance.guidelinesEnabled || SETTINGS.lineTrackingEnabled;
+  if (assistanceEnabled) {
+    const size_t requiredBounds = page->lineCount();
+    if (requiredBounds > lineInkBoundsScratchCapacity && requiredBounds != failedLineInkBoundsCapacityRequest) {
+      auto replacement = makeUniqueNoThrow<PageLineInkBounds[]>(requiredBounds);
+      if (replacement) {
+        lineInkBoundsScratch = std::move(replacement);
+        lineInkBoundsScratchCapacity = requiredBounds;
+        failedLineInkBoundsCapacityRequest = 0;
+      } else {
+        if (!lineInkBoundsScratchFailureLogged) {
+          LOG_DBG("ERS", "Line assistance metric cache unavailable; using direct measurements");
+          lineInkBoundsScratchFailureLogged = true;
+        }
+        failedLineInkBoundsCapacityRequest = requiredBounds;
+      }
+    }
+    if (lineInkBoundsScratch && lineInkBoundsScratchCapacity > 0) {
+      const size_t cachedBounds = std::min(requiredBounds, lineInkBoundsScratchCapacity);
+      page->fillLineInkBounds(renderer, fontId, orientedMarginTop, lineInkBoundsScratch.get(), cachedBounds);
+      assistance.lineInkBounds = lineInkBoundsScratch.get();
+      assistance.lineInkBoundsCount = cachedBounds;
+    }
+  } else {
+    lineInkBoundsScratch.reset();
+    lineInkBoundsScratchCapacity = 0;
+    failedLineInkBoundsCapacityRequest = 0;
+    lineInkBoundsScratchFailureLogged = false;
+  }
+
+  const bool trackingEnabled = SETTINGS.lineTrackingEnabled;
+  const bool trackingPageChanged = lineTrackingSpine != currentSpineIndex || lineTrackingPage != section->currentPage;
+  const bool trackingModeChanged = lineTrackingRuntimeEnabled != trackingEnabled;
+  if (trackingPageChanged || trackingModeChanged) lineTrackingLineIndex = 0;
+  lineTrackingSpine = currentSpineIndex;
+  lineTrackingPage = section->currentPage;
+  lineTrackingRuntimeEnabled = trackingEnabled;
+  if (trackingEnabled) {
+    lineTrackingLineCount = page->bodyLineCount(renderer, fontId, orientedMarginLeft, orientedMarginTop, assistance);
+    if (trackingPageChanged || trackingModeChanged) {
+      const std::optional<LineTrackingDirection> entryDirection =
+          trackingPageChanged ? pendingLineTrackingEntryDirection : std::nullopt;
+      const int entryIndex = lineTrackingEntryIndex(lineTrackingLineCount, entryDirection);
+      lineTrackingLineIndex = entryIndex >= 0 ? entryIndex : 0;
+    }
+    if (lineTrackingLineCount == 0) {
+      lineTrackingLineIndex = 0;
+      if (!trackingPageChanged || !pendingLineTrackingEntryDirection) pendingLineTrackingEntryDirection.reset();
+    } else {
+      lineTrackingLineIndex = std::clamp(lineTrackingLineIndex, 0, lineTrackingLineCount - 1);
+      pendingLineTrackingEntryDirection.reset();
+    }
+    assistance.lineTrackingIndex = lineTrackingLineCount > 0 ? lineTrackingLineIndex : -1;
+  } else {
+    lineTrackingLineCount = 0;
+    assistance.lineTrackingIndex = -1;
+    pendingLineTrackingEntryDirection.reset();
+  }
+
+  const auto renderPageBody = [&] {
+    page->renderWithAssistance(renderer, fontId, orientedMarginLeft, orientedMarginTop, assistance);
+  };
 
   // Black & White images: the page turns as plain B/W, images dither in the
   // B/W pass and text keeps its usual anti-aliasing.
@@ -2237,7 +2419,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     // A4 gray planes replace the full page, including its clipping highlights.
     if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
     if (absoluteImageGrayscale || needsTextGrayscale) {
-      page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+      renderPageBody();
     } else {
       page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     }
@@ -2254,7 +2436,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
   [[maybe_unused]] const bool drewClippingHighlights =
       drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-  page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  renderPageBody();
   renderStatusBar();
   const auto tBwRender = millis();
 

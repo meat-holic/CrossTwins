@@ -32,6 +32,7 @@
 #include "OtaUpdateActivity.h"
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
+#include "SettingIndent.h"
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
@@ -134,19 +135,15 @@ void SettingsActivity::rebuildSettings() {
   settings.clear();
   settings.reserve(count + EXTRA_ROWS_PER_SECTION);
 
-  const auto addAction = [this](SettingsSection target, StrId name, SettingAction action) {
-    if (target == section) settings.push_back(SettingInfo::Action(name, action));
+  const auto addAction = [this](SettingsSection target, StrId name, SettingAction action,
+                                const uint8_t indentDepth = 0) {
+    if (target == section) settings.push_back(SettingInfo::Action(name, action).withIndentDepth(indentDepth));
   };
 
   // Language leads so a user stuck in an unfamiliar language finds it first.
   addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
   addAction(SettingsSection::Display, StrId::STR_SLIDESHOW_INTERVAL, SettingAction::SlideshowInterval);
-  if (section == SettingsSection::Display && SETTINGS.uiTheme == CrossPointSettings::MINIMAL) {
-    addAction(SettingsSection::Display, StrId::STR_MENU_ALIGNMENT, SettingAction::MinimalMenuAlignment);
-    addAction(SettingsSection::Display, StrId::STR_BACKGROUND_IMAGE, SettingAction::MinimalBackgroundImage);
-    addAction(SettingsSection::Display, StrId::STR_CLEAR_BACKGROUND_IMAGE, SettingAction::MinimalClearBackgroundImage);
-  }
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   if (section == SettingsSection::Controls) {
@@ -182,7 +179,15 @@ void SettingsActivity::rebuildSettings() {
     }
     const bool isUiTheme = setting.nameId == StrId::STR_UI_THEME;
     settings.push_back(std::move(setting));
-    if (isUiTheme) addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
+    if (isUiTheme) {
+      if (section == SettingsSection::Display && SETTINGS.uiTheme == CrossPointSettings::MINIMAL) {
+        addAction(SettingsSection::Display, StrId::STR_MENU_ALIGNMENT, SettingAction::MinimalMenuAlignment, 1);
+        addAction(SettingsSection::Display, StrId::STR_BACKGROUND_IMAGE, SettingAction::MinimalBackgroundImage, 1);
+        addAction(SettingsSection::Display, StrId::STR_CLEAR_BACKGROUND_IMAGE,
+                  SettingAction::MinimalClearBackgroundImage, 1);
+      }
+      addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
+    }
   }
 
   if (section == SettingsSection::Controls && controlsGroup == ControlsGroup::Front) {
@@ -243,12 +248,28 @@ void SettingsActivity::onEnter() {
 // buildScreen(), which only refreshes rowValues_ content and rowItems_[].value
 // pointers in place.
 void SettingsActivity::rebuildRowItems() {
+  rowIndentStorage_.clear();
+  size_t indentBytes = 0;
+  for (const auto& setting : settings) {
+    if (setting.indentDepth > 0) indentBytes += indentedSettingLabelSize(I18N.get(setting.nameId), setting.indentDepth);
+  }
+  rowIndentStorage_.reserve(indentBytes);
+
   rowValues_.assign(settings.size(), std::string());
   rowItems_.clear();
   rowItems_.reserve(settings.size());
   for (size_t i = 0; i < settings.size(); i++) {
     fui::ListItem item;
-    item.label = I18N.get(settings[i].nameId);
+    const char* label = I18N.get(settings[i].nameId);
+    if (settings[i].indentDepth == 0) {
+      item.label = label;
+    } else {
+      const size_t offset = rowIndentStorage_.size();
+      const size_t labelSize = indentedSettingLabelSize(label, settings[i].indentDepth);
+      rowIndentStorage_.resize(offset + labelSize);
+      copyIndentedSettingLabel(rowIndentStorage_.data() + offset, labelSize, label, settings[i].indentDepth);
+      item.label = rowIndentStorage_.data() + offset;
+    }
     item.actionValue = static_cast<int16_t>(i);
     rowItems_.push_back(item);
   }

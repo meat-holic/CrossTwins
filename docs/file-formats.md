@@ -90,6 +90,19 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 79 (CrossTwins)
+
+CrossTwins preserves semantic EPUB `h1`–`h6` heading state in TextBlock flags
+bit `0x04`. Bits `0x01` (Focus Reading) and `0x02` (display form) retain their
+existing meanings. The TextBlock record size, Section header, index layout, and
+`progress.bin` contract are unchanged. Completed and partial Section caches
+rebuild at the existing path; the derived partial-cache marker is `0xCB`.
+
+The current Section path remains `sections/<spine>.bin`. A v78 file is rejected
+and removed when opened by v79, then rebuilt. The separate CrossTwins-only
+Section path namespace is still pending a separate approval and is not part of
+this format change.
+
 ### Version 78 (CrossTwins)
 
 CrossTwins adds the `bionicReadingStage` byte (0..5) immediately after

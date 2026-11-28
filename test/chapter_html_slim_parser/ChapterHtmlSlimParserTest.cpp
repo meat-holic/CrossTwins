@@ -2,6 +2,7 @@
 #include <Epub/Page.h>
 #include <Epub/converters/ImageDimsProbe.h>
 #include <GfxRenderer.h>
+#include <GuidelinePattern.h>
 #include <Txt/TxtToHtml.h>
 #include <gtest/gtest.h>
 
@@ -15,8 +16,10 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "../../src/activities/reader/LineTrackingNavigation.h"
 #include "src/ReaderFontSizes.h"
 #include "src/activities/settings/TextSettingsPreview.h"
 #include "src/clippings/ClippingText.h"
@@ -1513,6 +1516,239 @@ TEST_F(ChapterInlineSizeTest, MixedSizesWithinALineSurviveTheCache) {
   for (uint16_t i = 0; i < block.wordCount(); ++i) {
     EXPECT_EQ(cached->wordFontId(i, BUILTIN_READER_FONT_ID), block.wordFontId(i, BUILTIN_READER_FONT_ID));
   }
+}
+
+TEST_F(ChapterInlineSizeTest, SemanticHeadingFlagSurvivesTextBlockCache) {
+  open("h2", nullptr);
+  text("Chapter heading");
+  close("h2");
+  open("p", nullptr);
+  text("Body paragraph");
+  close("p");
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  const auto& heading = *static_cast<const PageLine*>(lines[0])->getBlock();
+  const auto& body = *static_cast<const PageLine*>(lines[1])->getBlock();
+  ASSERT_TRUE(heading.isHeading());
+  EXPECT_FALSE(body.isHeading());
+
+  const ScopedTempDir tempDir;
+  const auto path = (tempDir.path() / "heading-flag.bin").string();
+  {
+    HalFile output;
+    ASSERT_TRUE(output.open(path.c_str(), "wb"));
+    ASSERT_TRUE(heading.serialize(output));
+  }
+  HalFile input;
+  ASSERT_TRUE(input.open(path.c_str(), "rb"));
+  const auto cached = TextBlock::deserialize(input);
+  ASSERT_NE(cached, nullptr);
+  EXPECT_TRUE(cached->isHeading());
+}
+
+TEST_F(ChapterInlineSizeTest, TrackingSelectsOnlyBodyLinesAndGuidesUseTheFreeGap) {
+  open("h2", nullptr);
+  text("Chapter heading");
+  close("h2");
+  open("p", nullptr);
+  text("Body paragraph");
+  close("p");
+  ASSERT_EQ(elementsWithTag(TAG_PageLine).size(), 2u);
+  ASSERT_EQ(pages.size(), 1u);
+
+  PageRenderAssistance assistance;
+  assistance.bodyX = 0;
+  assistance.bodyY = 0;
+  assistance.bodyWidth = renderer.getScreenWidth();
+  assistance.bodyHeight = renderer.getScreenHeight();
+  std::vector<PageLineInkBounds> lineBounds(pages[0]->lineCount());
+  pages[0]->fillLineInkBounds(renderer, BUILTIN_READER_FONT_ID, 0, lineBounds.data(), lineBounds.size());
+  assistance.lineInkBounds = lineBounds.data();
+  assistance.lineInkBoundsCount = lineBounds.size();
+  renderer.codepointMetricCalls = 0;
+  EXPECT_EQ(pages[0]->bodyLineCount(renderer, BUILTIN_READER_FONT_ID, 0, 0, assistance), 1);
+  EXPECT_EQ(renderer.codepointMetricCalls, 0u);
+
+  assistance.lineTrackingIndex = 0;
+  pages[0]->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, 0, assistance);
+  EXPECT_EQ(renderer.codepointMetricCalls, 0u);
+  bool headingStayedBlack = false;
+  bool bodyWasInverted = false;
+  for (const auto& draw : renderer.textDraws) {
+    if (draw.text == "Chapter" && draw.black) headingStayedBlack = true;
+    if ((draw.text == "Body" || draw.text == "paragraph") && !draw.black) bodyWasInverted = true;
+  }
+  EXPECT_TRUE(headingStayedBlack);
+  EXPECT_TRUE(bodyWasInverted);
+
+  renderer.textDraws.clear();
+  renderer.boxPaints.clear();
+  renderer.fillRects.clear();
+  assistance.lineTrackingIndex = -1;
+  assistance.guidelinesEnabled = true;
+  pages[0]->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, 0, assistance);
+  EXPECT_EQ(renderer.fillRects.size(), 1u);
+  EXPECT_EQ(renderer.fillRects[0].width, renderer.getScreenWidth());
+}
+
+TEST_F(ChapterInlineSizeTest, GuidelinesIncludeTheFirstOrdinaryBodyLine) {
+  open("p", nullptr);
+  text("First body paragraph");
+  close("p");
+  open("p", nullptr);
+  text("Second body paragraph");
+  close("p");
+  ASSERT_EQ(elementsWithTag(TAG_PageLine).size(), 2u);
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(pages[0]->lineCount(), 2u);
+
+  PageRenderAssistance assistance;
+  assistance.bodyWidth = renderer.getScreenWidth();
+  assistance.bodyHeight = renderer.getScreenHeight();
+  assistance.guidelinesEnabled = true;
+  std::vector<PageLineInkBounds> lineBounds(pages[0]->lineCount());
+  pages[0]->fillLineInkBounds(renderer, BUILTIN_READER_FONT_ID, 0, lineBounds.data(), lineBounds.size());
+  assistance.lineInkBounds = lineBounds.data();
+  assistance.lineInkBoundsCount = lineBounds.size();
+
+  EXPECT_EQ(pages[0]->bodyLineCount(renderer, BUILTIN_READER_FONT_ID, 0, 0, assistance), 2);
+  pages[0]->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, 0, assistance);
+  ASSERT_EQ(renderer.fillRects.size(), 2u);
+  EXPECT_LT(renderer.fillRects[0].y, renderer.fillRects[1].y);
+}
+
+TEST_F(ChapterInlineSizeTest, FirstContinuedBodyLineAtContentTopIsSharedByGuidelinesAndTrackingAfterCacheLoad) {
+  renderer.codepointMetricTop = renderer.getFontAscenderSize(BUILTIN_READER_FONT_ID);
+  renderer.codepointMetricHeight = 10;
+  parser.viewportWidth = 160;
+  parser.viewportHeight = 32;
+  open("p", "margin-top: 0; margin-bottom: 0");
+  std::string body;
+  for (int i = 0; i < 100; ++i) {
+    if (!body.empty()) body.push_back(' ');
+    body += "word" + std::to_string(i);
+  }
+  text(body);
+  close("p");
+  ASSERT_TRUE(parser.finishParse());
+
+  elementsWithTag(TAG_PageLine);
+  ASSERT_GT(pages.size(), 1u);
+  const Page& sourcePage = *pages[1];
+  ASSERT_GE(sourcePage.lineCount(), 2u);
+  ASSERT_EQ(sourcePage.elements[0]->getTag(), TAG_PageLine);
+  const auto& firstSourceLine = static_cast<const PageLine&>(*sourcePage.elements[0]);
+  ASSERT_NE(firstSourceLine.getBlock(), nullptr);
+  EXPECT_TRUE(firstSourceLine.getBlock()->valid());
+  EXPECT_TRUE(firstSourceLine.getBlock()->hasVisibleText());
+  EXPECT_FALSE(firstSourceLine.getBlock()->isHeading());
+  EXPECT_FALSE(firstSourceLine.getBlock()->wordStartsParagraph(0));
+  EXPECT_EQ(firstSourceLine.yPos, 0);
+
+  const ScopedTempDir tempDir;
+  const auto cachePath = (tempDir.path() / "continued-body-line-page.bin").string();
+  {
+    HalFile output;
+    ASSERT_TRUE(output.open(cachePath.c_str(), "wb"));
+    ASSERT_TRUE(sourcePage.serialize(output));
+  }
+  HalFile input;
+  ASSERT_TRUE(input.open(cachePath.c_str(), "rb"));
+  auto cachedPage = Page::deserialize(input);
+  ASSERT_NE(cachedPage, nullptr);
+  ASSERT_EQ(cachedPage->lineCount(), sourcePage.lineCount());
+  ASSERT_EQ(cachedPage->elements[0]->getTag(), TAG_PageLine);
+  const auto& firstCachedLine = static_cast<const PageLine&>(*cachedPage->elements[0]);
+  ASSERT_NE(firstCachedLine.getBlock(), nullptr);
+  EXPECT_TRUE(firstCachedLine.getBlock()->valid());
+  EXPECT_TRUE(firstCachedLine.getBlock()->hasVisibleText());
+  EXPECT_FALSE(firstCachedLine.getBlock()->isHeading());
+  EXPECT_FALSE(firstCachedLine.getBlock()->wordStartsParagraph(0));
+
+  constexpr int bodyTop = 32;
+  PageRenderAssistance assistance;
+  assistance.bodyY = bodyTop;
+  assistance.bodyWidth = renderer.getScreenWidth();
+  assistance.bodyHeight = renderer.getScreenHeight() - bodyTop;
+  assistance.guidelinesEnabled = true;
+  std::vector<PageLineInkBounds> lineBounds(cachedPage->lineCount());
+  renderer.codepointMetricCalls = 0;
+  cachedPage->fillLineInkBounds(renderer, BUILTIN_READER_FONT_ID, bodyTop, lineBounds.data(), lineBounds.size());
+  assistance.lineInkBounds = lineBounds.data();
+  assistance.lineInkBoundsCount = lineBounds.size();
+  EXPECT_GT(renderer.codepointMetricCalls, 0u);
+  EXPECT_EQ(lineBounds[0].top, bodyTop - 1);
+  EXPECT_GT(lineBounds[0].bottom, lineBounds[0].top);
+  int directTop = 0;
+  int directBottom = 0;
+  firstCachedLine.getBlock()->inkBounds(renderer, BUILTIN_READER_FONT_ID, bodyTop, directTop, directBottom);
+  EXPECT_EQ(lineBounds[0].top, directTop);
+  EXPECT_EQ(lineBounds[0].bottom, directBottom);
+  EXPECT_EQ(cachedPage->bodyLineCount(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance),
+            static_cast<int>(lineBounds.size()));
+
+  assistance.guidelinesEnabled = false;
+  assistance.lineTrackingIndex = 0;
+  cachedPage->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance);
+  bool firstBodyLineInverted = false;
+  bool secondBodyLineInverted = false;
+  const auto& secondCachedLine = static_cast<const PageLine&>(*cachedPage->elements[1]);
+  const std::string firstWord = firstCachedLine.getBlock()->wordText(0);
+  const std::string secondWord = secondCachedLine.getBlock()->wordText(0);
+  for (const auto& draw : renderer.textDraws) {
+    if (draw.text == firstWord && !draw.black) firstBodyLineInverted = true;
+    if (draw.text == secondWord && !draw.black) secondBodyLineInverted = true;
+  }
+  EXPECT_TRUE(firstBodyLineInverted);
+  EXPECT_FALSE(secondBodyLineInverted);
+
+  renderer.textDraws.clear();
+  renderer.fillRects.clear();
+  assistance.lineTrackingIndex = -1;
+  assistance.guidelinesEnabled = true;
+  cachedPage->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance);
+  ASSERT_EQ(renderer.fillRects.size(), lineBounds.size());
+  EXPECT_LT(renderer.fillRects[0].y, renderer.fillRects[1].y);
+}
+
+TEST(LineTrackingNavigation, MovesWithinPageAndCrossesAtBothEdges) {
+  const auto nextLine = lineTrackingStep(0, 3, LineTrackingDirection::Next);
+  EXPECT_EQ(nextLine.targetIndex, 1);
+  EXPECT_FALSE(nextLine.crossesPage);
+  EXPECT_TRUE(lineTrackingStep(2, 3, LineTrackingDirection::Next).crossesPage);
+  EXPECT_TRUE(lineTrackingStep(0, 3, LineTrackingDirection::Previous).crossesPage);
+  EXPECT_TRUE(lineTrackingStep(0, 0, LineTrackingDirection::Next).crossesPage);
+}
+
+TEST(LineTrackingNavigation, EntersNewPagesAtTheDirectionalEdge) {
+  EXPECT_EQ(lineTrackingEntryIndex(4, std::nullopt), 0);
+  EXPECT_EQ(lineTrackingEntryIndex(4, LineTrackingDirection::Next), 0);
+  EXPECT_EQ(lineTrackingEntryIndex(4, LineTrackingDirection::Previous), 3);
+  EXPECT_EQ(lineTrackingEntryIndex(0, LineTrackingDirection::Previous), -1);
+}
+
+TEST(GuidelinePattern, RangedSegmentsKeepTheirPhaseAroundObstacles) {
+  std::vector<std::pair<int, int>> segments;
+  forEachGuidelineSegmentRange(
+      16, 3, 2, 11, [&](const int offset, const int length, const int) { segments.emplace_back(offset, length); });
+
+  ASSERT_EQ(segments.size(), 3u);
+  EXPECT_EQ(segments[0], std::make_pair(3, 1));
+  EXPECT_EQ(segments[1], std::make_pair(6, 1));
+  EXPECT_EQ(segments[2], std::make_pair(9, 1));
+}
+
+TEST(PageDropCap, InkBoundsIncludeScaledGlyphDescender) {
+  GfxRenderer renderer;
+  renderer.codepointMetricTop = 10;
+  renderer.codepointMetricHeight = 14;
+  PageDropCap dropCap(0, 768, EpdFontFamily::REGULAR, "A", 0, 20);
+  int top = 0;
+  int bottom = 0;
+  dropCap.inkBounds(renderer, 0, 0, top, bottom);
+  EXPECT_EQ(top, -11);
+  EXPECT_EQ(bottom, 33);
 }
 
 TEST_F(ChapterBlockDecorationTest, SdAndVectorFontsSizeThroughTheVariantProvider) {

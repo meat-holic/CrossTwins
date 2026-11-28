@@ -117,6 +117,25 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                           StrId::STR_BIONIC_80, StrId::STR_BIONIC_100},
                          "bionicReadingStage", StrId::STR_CAT_READER)
            .withTextSettings());
+  emit(SettingInfo::Toggle(StrId::STR_READING_GUIDELINES, &CrossPointSettings::readingGuidelinesEnabled,
+                           "readingGuidelinesEnabled", StrId::STR_CAT_READER)
+           .withTextSettings());
+  emit(SettingInfo::Enum(
+           StrId::STR_GUIDELINE_PATTERN, &CrossPointSettings::readingGuidelinePattern,
+           {StrId::STR_GUIDELINE_THIN_SOLID, StrId::STR_GUIDELINE_THICK_SOLID, StrId::STR_GUIDELINE_SPARSE_DOTS,
+            StrId::STR_GUIDELINE_DENSE_DOTS, StrId::STR_GUIDELINE_SHORT_DASHES, StrId::STR_GUIDELINE_LONG_DASHES},
+           "readingGuidelinePattern", StrId::STR_CAT_READER)
+           .withTextSettings());
+  emit(SettingInfo::Value(StrId::STR_GUIDELINE_POSITION, &CrossPointSettings::readingGuidelinePosition, {1, 5, 1},
+                          "readingGuidelinePosition", StrId::STR_CAT_READER)
+           .withTextSettings());
+  emit(SettingInfo::Toggle(StrId::STR_LINE_TRACKING, &CrossPointSettings::lineTrackingEnabled, "lineTrackingEnabled",
+                           StrId::STR_CAT_READER)
+           .withTextSettings());
+  emit(SettingInfo::Enum(StrId::STR_LINE_TRACKING_BUTTONS, &CrossPointSettings::lineTrackingButtonMapping,
+                         {StrId::STR_LINE_TRACKING_FRONT_MAPPING, StrId::STR_LINE_TRACKING_SIDE_MAPPING},
+                         "lineTrackingButtonMapping", StrId::STR_CAT_READER)
+           .withTextSettings());
   emit(SettingInfo::Toggle(StrId::STR_HYPHENATION, &CrossPointSettings::hyphenationEnabled, "hyphenationEnabled",
                            StrId::STR_CAT_READER)
            .withTextSettings());

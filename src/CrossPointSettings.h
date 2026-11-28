@@ -402,6 +402,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Focus Reading - emphasizes the first part of words with bold
   uint8_t focusReadingEnabled = 0;
   uint8_t bionicReadingStage = 5;
+  // Reading assistance settings. New assistance features stay disabled by default.
+  uint8_t readingGuidelinesEnabled = 0;
+  uint8_t readingGuidelinePattern = 0;
+  uint8_t readingGuidelinePosition = 3;
+  uint8_t lineTrackingEnabled = 0;
+  uint8_t lineTrackingButtonMapping = 0;
   uint8_t readerMenuStyle = READER_MENU_LIST;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
