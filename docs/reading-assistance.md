@@ -194,7 +194,54 @@ cleanup policy must agree. Maintaining the CT-specific path rules adds merge
 review whenever upstream changes cache construction or cleanup. Keep the
 current path until that separate proposal is approved.
 
-## Verification status
+## EPUB vertical whitespace balancing (PoC)
+
+This PoC shifts the rendered page origin after pagination. It does not change the
+physical body viewport, `ReaderRenderSpec`, cached page coordinates, page count,
+line breaks, paragraph spacing, or progress data. The body clip remains
+`[baseTop, baseTop + H)` while page elements and page-relative hit regions use
+`baseTop + D`.
+
+The common offset uses the selected reader font and line spacing:
+
+```text
+S = getLineHeight(fontId, spacing)
+C = max(S, getLineHeight(fontId))
+N = 1 + floor((H - C) / S)
+R = H - ((N - 1) * S + C)
+O = floor(R / 2)
+D = min(O, max(0, H - B))
+```
+
+`O` depends on the physical body height and the standard font metrics, never on
+the number of lines on the current page. `B` is measured from the page's local
+origin. Ordinary PageLines use the parser's line-box formula, including inline
+font ascent and ruby reserve; underlines include their lower decoration extent.
+Images, horizontal rules, and border boxes contribute their existing element
+bounds. A page with a drop cap or an unknown/unusable bound gets `D = 0` so the
+renderer does not guess at a clipping margin. This keeps short final pages at
+the same origin while allowing a safety clamp for content that reaches the
+viewport bottom. Bound scans use only font variants already registered in the
+renderer. A page containing a font id other than the selected reader font uses
+`D = 0` regardless of whether that variant happens to be in the LRU cache. This
+keeps the page origin independent of prior page visits and avoids loading or
+evicting an SD font variant during the bound scan.
+
+The adjusted origin is passed to the black-and-white and grayscale page draws,
+images, clipping highlights, Reading Guidelines, Line Tracking, footnote/link
+selection, and the three-page clipping selection view. The assistance clip and
+status-bar lane remain at their physical positions. No framebuffer, per-page
+cache, or progress allocation is added; clipping selection stores three fixed
+integer offsets in its existing activity object. Link hit tests read the current
+link list and content origin under the render lock as one page snapshot.
+
+TXT and Markdown are routed through `EpubReaderActivity`, `Txt::streamTxtToHtml`,
+`ChapterHtmlSlimParser`, and the same `Page` model. The common page-bound helper
+does not alter those parsers, and the runtime origin shift is enabled only for
+`.epub` paths. TXT/Markdown keep their existing origin and receive no separate
+balancing logic in this PoC.
+
+## Reading-assistance baseline verification
 
 The regression test builds a multi-page ordinary paragraph, selects the first
 continued PageLine on page two, serializes and reloads the Page, and checks its
@@ -249,3 +296,46 @@ The X3/X4 PoC is saved as
 `.artifacts/poc/crosstwins-experiment-reading-assistance-2578fbf1-dirty-x3-x4-poc.bin`.
 SHA-256: `35b571d3002496109d23e32ee3f944d8b3ebcae5c44b838ef0747876cd08f65a`
 (also recorded alongside the binary in the `.sha256` file).
+
+## EPUB vertical balance verification (2026-11-29)
+
+The Astra matrix at `C:/Codex/reports/EPUB-2578fbf1-vertical-balance-matrix.txt`
+contains 3,840 X3/X4, rotation, margin, status-bar, font-size, and spacing
+cases. All rows satisfy the approved `N`, `R`, and `O` equations; `splitDelta`
+and `overflow` are zero for every standard-body case.
+
+| Device and setting | H | S | C | N | R | O | D |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| X3 portrait, 13 pt, 100%, 5 px margin, no status bar | 770 | 27 | 34 | 28 | 7 | 3 | 3 |
+| X4 portrait, 13 pt, 100%, 5 px margin, no status bar | 778 | 27 | 34 | 28 | 15 | 7 | 7 |
+| X3 clockwise, 16 pt, 120%, 5 px margin, no status bar | 512 | 40 | 42 | 12 | 30 | 15 | 15 |
+
+The C++ regression cases verify that the measured page bottom matches the
+parser's line-box layout, changing the render origin leaves every `PageLine`
+coordinate unchanged, and guidelines and Line Tracking still include the first
+ordinary body row inside the physical viewport. A mixed-font page returns an
+unknown boundary without invoking the font loader, regardless of variant cache
+state. The clipping
+selection source regression checks page-specific offsets, render-lock scopes,
+the link-origin snapshot, and the EPUB-only guard.
+
+The targeted vertical-balance and clipping tests passed 7/7. The full host CTest
+suite passed 1,259/1,259 using the existing LLVM MinGW toolchain; the existing
+`zlib1.dll` was placed beside the ignored host test executable so CTest's
+isolated PATH could load it. `pio check -e default` passed with cppcheck, and
+`pio run -e default` built the shared X3/X4 ESP32-C3 image. `clang-format-fix`
+and `git diff --check` passed. The FreeInk SDK gitlink is unchanged; SDK tests
+were not run.
+
+Compared with the preceding reading-assistance PoC, link-time RAM use is
+unchanged at 68,608 B. Link-time flash use is 5,282,625 B, up 1,350 B from
+5,281,275 B; `firmware.bin` is 5,297,152 B, up 1,328 B from 5,295,824 B. These
+are build totals, not runtime Free Heap or largest-block measurements.
+
+X3/X4 device revalidation for this balance change is still pending. Verify all
+four orientations, 13 to 16 pt and supported line spacings, 5/10/20 px margins,
+status-bar variants, short and final pages, chapter boundaries, images, ruby,
+mixed fonts, links, footnotes, clipping selection, and the first-row
+reading-assistance overlays. Measure Free Heap/largest block, refresh delay,
+and ghosting on-device. TXT and Markdown keep the base origin; the user will
+check TXT on hardware.

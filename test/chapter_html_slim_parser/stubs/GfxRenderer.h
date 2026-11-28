@@ -95,6 +95,7 @@ class GfxRenderer {
   };
   struct TextDraw {
     int x;
+    int y;
     std::string text;
     EpdFontFamily::Style style;
     BidiUtils::BidiBaseDir direction;
@@ -102,9 +103,9 @@ class GfxRenderer {
   };
   // Every string drawText received, in order (a laid-out word's display form when it has one).
   mutable std::vector<TextDraw> textDraws;
-  void drawText(int, int x, int, const char* text, bool black, EpdFontFamily::Style style,
+  void drawText(int, int x, int y, const char* text, bool black, EpdFontFamily::Style style,
                 BidiUtils::BidiBaseDir direction = BidiUtils::BidiBaseDir::AUTO, int8_t = 0) const {
-    textDraws.push_back({x, text, style, direction, black});
+    textDraws.push_back({x, y, text, style, direction, black});
   }
   void drawText(int font, int x, int y, const LaidOutText& text, bool black, EpdFontFamily::Style style,
                 BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO, int8_t tracking = 0) const {

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "../../src/activities/reader/LineTrackingNavigation.h"
+#include "../../src/activities/reader/VerticalBalance.h"
 #include "src/ReaderFontSizes.h"
 #include "src/activities/settings/TextSettingsPreview.h"
 #include "src/clippings/ClippingText.h"
@@ -1710,6 +1711,150 @@ TEST_F(ChapterInlineSizeTest, FirstContinuedBodyLineAtContentTopIsSharedByGuidel
   cachedPage->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance);
   ASSERT_EQ(renderer.fillRects.size(), lineBounds.size());
   EXPECT_LT(renderer.fillRects[0].y, renderer.fillRects[1].y);
+}
+
+TEST(ReaderVerticalBalance, UsesStandardMetricsAndClampsToContentBottom) {
+  const auto standard = calculateVerticalBalanceOffsets(770, 27, 34, 766);
+  EXPECT_EQ(standard.standard, 3);
+  EXPECT_EQ(standard.applied, 3);
+
+  const auto clamped = calculateVerticalBalanceOffsets(770, 27, 34, 768);
+  EXPECT_EQ(clamped.standard, 3);
+  EXPECT_EQ(clamped.applied, 2);
+
+  const auto overflowing = calculateVerticalBalanceOffsets(770, 27, 34, 771);
+  EXPECT_EQ(overflowing.standard, 3);
+  EXPECT_EQ(overflowing.applied, 0);
+
+  const auto unknownBoundary = calculateVerticalBalanceOffsets(770, 27, 34, -1);
+  EXPECT_EQ(unknownBoundary.standard, 3);
+  EXPECT_EQ(unknownBoundary.applied, 0);
+}
+
+TEST(ReaderVerticalBalance, RejectsInvalidMetricsAndLeavesDisabledFormatsAtOrigin) {
+  EXPECT_EQ(calculateVerticalBalanceOffsets(0, 27, 34, 0).standard, 0);
+  EXPECT_EQ(calculateVerticalBalanceOffsets(770, 0, 34, 0).standard, 0);
+  EXPECT_EQ(calculateVerticalBalanceOffsets(770, 27, 771, 0).standard, 0);
+
+  const auto disabled = calculateVerticalBalanceOffsets(770, 27, 34, 766, false);
+  EXPECT_EQ(disabled.standard, 3);
+  EXPECT_EQ(disabled.applied, 0);
+}
+
+TEST_F(ChapterInlineSizeTest, ConservativeBottomMatchesLayoutAndRenderOffsetDoesNotChangePageLines) {
+  parser.viewportWidth = 120;
+  parser.viewportHeight = 180;
+  parser.lineCompression = 0.9f;
+  open("p", "margin-top: 3px; margin-bottom: 0");
+  text(words(30));
+  close("p");
+  ASSERT_TRUE(parser.finishParse());
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_GT(lines.size(), 1u);
+  ASSERT_FALSE(pages.empty());
+  const Page& page = *pages.front();
+  std::vector<int> originalY;
+  int expectedBottom = 0;
+  const int fontId = BUILTIN_READER_FONT_ID;
+  for (const PageElement* element : lines) {
+    const auto& line = static_cast<const PageLine&>(*element);
+    const TextBlock& block = *line.getBlock();
+    originalY.push_back(line.yPos);
+    const int font = block.blockFontId(fontId);
+    const int spaced = renderer.getLineHeight(font, parser.lineCompression);
+    const int natural = renderer.getLineHeight(font);
+    const int contentHeight = spaced + block.extraAscent(renderer, fontId) +
+                              block.getRubyShift(renderer.getFontAscenderSize(font)) + std::max(0, natural - spaced);
+    expectedBottom = std::max(expectedBottom, static_cast<int>(line.yPos) + contentHeight);
+  }
+
+  int contentBottom = -1;
+  ASSERT_TRUE(page.conservativeContentBottom(renderer, fontId, parser.lineCompression, contentBottom));
+  EXPECT_EQ(contentBottom, expectedBottom);
+
+  renderer.textDraws.clear();
+  page.render(renderer, fontId, 0, 11);
+  ASSERT_FALSE(renderer.textDraws.empty());
+  const int firstY = renderer.textDraws.front().y;
+  renderer.textDraws.clear();
+  page.render(renderer, fontId, 0, 14);
+  ASSERT_FALSE(renderer.textDraws.empty());
+  EXPECT_EQ(renderer.textDraws.front().y, firstY + 3);
+
+  for (size_t i = 0; i < lines.size(); ++i) {
+    EXPECT_EQ(static_cast<const PageLine*>(lines[i])->yPos, originalY[i]);
+  }
+}
+
+TEST_F(ChapterInlineSizeTest, MixedFontPagesStayAtBaseOriginRegardlessOfVariantCache) {
+  constexpr int MISSING_FONT_ID = 987654;
+  const std::vector<std::string> words{"sized"};
+  const std::vector<int16_t> positions{0};
+  const std::vector<EpdFontFamily::Style> styles{EpdFontFamily::REGULAR};
+  auto block = std::make_unique<TextBlock>(words, positions, styles, std::vector<uint8_t>{}, std::vector<uint16_t>{});
+  const uint8_t fontSlots[]{1};
+  int32_t fonts[TextBlock::MAX_WORD_FONTS] = {MISSING_FONT_ID, 0, 0};
+  ASSERT_TRUE(block->setWordFonts(fontSlots, fonts));
+
+  Page page;
+  page.elements.push_back(std::make_unique<PageLine>(std::move(block), 0, 0));
+  int loadCalls = 0;
+  renderer.setFontVariantProvider({&loadCalls, nullptr, [](void* context, int) {
+                                     ++*static_cast<int*>(context);
+                                     return true;
+                                   }});
+
+  int contentBottom = -1;
+  EXPECT_FALSE(page.conservativeContentBottom(renderer, BUILTIN_READER_FONT_ID, 1.0f, contentBottom));
+  EXPECT_EQ(loadCalls, 0);
+  EXPECT_EQ(renderer.getFontMap().count(MISSING_FONT_ID), 0u);
+
+  renderer.fontMap.emplace(MISSING_FONT_ID, EpdFontFamily(20, nullptr));
+  EXPECT_FALSE(page.conservativeContentBottom(renderer, BUILTIN_READER_FONT_ID, 1.0f, contentBottom));
+  EXPECT_EQ(loadCalls, 0);
+}
+
+TEST_F(ChapterInlineSizeTest, ShiftedFirstBodyLineKeepsGuidelinesAndTrackingInsidePhysicalViewport) {
+  parser.viewportWidth = 160;
+  parser.viewportHeight = 96;
+  open("p", "margin-top: 0; margin-bottom: 0");
+  text("First");
+  close("p");
+  open("p", "margin-top: 0; margin-bottom: 0");
+  text("Second");
+  close("p");
+  ASSERT_TRUE(parser.finishParse());
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(pages[0]->lineCount(), 2u);
+
+  constexpr int bodyTop = 24;
+  constexpr int contentOffset = 3;
+  PageRenderAssistance assistance;
+  assistance.bodyY = bodyTop;
+  assistance.bodyWidth = renderer.getScreenWidth();
+  assistance.bodyHeight = renderer.getScreenHeight() - bodyTop;
+  assistance.guidelinesEnabled = true;
+  std::vector<PageLineInkBounds> lineBounds(pages[0]->lineCount());
+  pages[0]->fillLineInkBounds(renderer, BUILTIN_READER_FONT_ID, bodyTop + contentOffset, lineBounds.data(),
+                              lineBounds.size());
+  assistance.lineInkBounds = lineBounds.data();
+  assistance.lineInkBoundsCount = lineBounds.size();
+
+  EXPECT_EQ(pages[0]->bodyLineCount(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop + contentOffset, assistance), 2);
+  pages[0]->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop + contentOffset, assistance);
+  ASSERT_EQ(renderer.fillRects.size(), 2u);
+
+  renderer.textDraws.clear();
+  renderer.fillRects.clear();
+  assistance.guidelinesEnabled = false;
+  assistance.lineTrackingIndex = 0;
+  pages[0]->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop + contentOffset, assistance);
+  bool firstLineInverted = false;
+  for (const auto& draw : renderer.textDraws) {
+    if (draw.text == "First" && !draw.black) firstLineInverted = true;
+  }
+  EXPECT_TRUE(firstLineInverted);
 }
 
 TEST(LineTrackingNavigation, MovesWithinPageAndCrossesAtBothEdges) {

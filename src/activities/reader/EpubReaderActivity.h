@@ -127,7 +127,7 @@ class EpubReaderActivity final : public ReaderActivity {
   std::vector<FootnoteEntry> currentPageFootnotes;
   std::vector<PageLink> currentPageLinks;
   int currentPageLinkMarginLeft = 0;
-  int currentPageLinkMarginTop = 0;
+  int currentPageContentTop = 0;
   struct SavedPosition {
     int spineIndex;
     int pageNumber;

@@ -45,11 +45,12 @@ int main() {
   int order = 0;
   struct Page {
     int& order;
+    int expectedTop = 0;
     bool images = false;
     bool hasImages() const { return images; }
-    void render(GfxRenderer&, int, int, int) { assert(++order == 2); }
-    void renderImages(GfxRenderer&, int, int, int) { assert(++order == 2); }
-    void renderWithAssistance(GfxRenderer&, int, int, int, const int&) { assert(++order == 2); }
+    void render(GfxRenderer&, int, int, int y) { assert(y == expectedTop && ++order == 2); }
+    void renderImages(GfxRenderer&, int, int, int y) { assert(y == expectedTop && ++order == 2); }
+    void renderWithAssistance(GfxRenderer&, int, int, int y, const int&) { assert(y == expectedTop && ++order == 2); }
   };
   auto page = std::make_unique<Page>(order);
   bool grayPlanes = true;
@@ -68,13 +69,15 @@ int main() {
   grayPlanes = false;
   assert(!usePairedPass());
   const int fontId = 0, orientedMarginTop = 0, orientedMarginLeft = 0;
+  const int contentTop = orientedMarginTop + 3;
+  page->expectedTop = contentTop;
   int assistance = 0;
   auto renderPageBody = [&] {
-    page->renderWithAssistance(renderer, fontId, orientedMarginLeft, orientedMarginTop, assistance);
+    page->renderWithAssistance(renderer, fontId, orientedMarginLeft, contentTop, assistance);
   };
   const bool absoluteImageGrayscale = false;
   bool needsTextGrayscale = true;
-  auto drawClippingHighlights = [&](Page&, int, int, int) { assert(++order == 1); };
+  auto drawClippingHighlights = [&](Page&, int, int y, int) { assert(y == contentTop && ++order == 1); };
   auto renderStatusBar = [&] { assert(++order == 3); };
 """ + render + r"""
   BoardConfig::a4 = true;

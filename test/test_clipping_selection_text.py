@@ -8,9 +8,39 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/activities/reader/ClipSelectionActivity.cpp").read_text()
 reader_source = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
 header = (ROOT / "src/activities/reader/ClipSelectionActivity.h").read_text()
+if "pageTopOffset(pageOffset)" not in source:
+    raise AssertionError("selection word hit boxes must include the selected page's content offset")
+if source.count("marginTop + pageTopOffset(currentPageOffset) + offset") != 4:
+    raise AssertionError("full and incremental page rendering must share the page-specific content offset")
+if "currentPageLinkMarginTop" in reader_source:
+    raise AssertionError("link and clipping hit tests must share one rendered content origin")
+selection_setup = reader_source.split("void EpubReaderActivity::startClipSelection", 1)[1].split(
+    "if (pageOffset == 0", 1
+)[0]
+selection_offset = selection_setup.split("if (balancePage)", 1)[1].split("}", 1)[0]
+if "RenderLock lock;" not in selection_offset or "verticalBalanceOffsetForPage" not in selection_offset:
+    raise AssertionError("selection page metrics must run while holding the render lock")
+footnote_setup = reader_source.split("void EpubReaderActivity::openFootnoteSelect", 1)[1].split(
+    "void EpubReaderActivity::", 1
+)[0]
+footnote_offset = footnote_setup.split("if (FsHelpers::hasEpubExtension(bookPath))", 1)[1].split("}", 1)[0]
+if "RenderLock lock;" not in footnote_offset or "verticalBalanceOffsetForPage" not in footnote_offset:
+    raise AssertionError("footnote page metrics must run while holding the render lock")
+lookup_offset = reader_source.split("int pageTopOffset = 0;", 1)[1].split("const int pageTop =", 1)[0]
+if "RenderLock lock;" not in lookup_offset or "verticalBalanceOffsetForPage" not in lookup_offset:
+    raise AssertionError("dictionary page metrics must run while holding the render lock")
+if "FsHelpers::hasEpubExtension(bookPath)" not in reader_source:
+    raise AssertionError("vertical balance must remain gated to EPUB books")
+link_hit_path = reader_source.split("// Link taps take priority", 1)[1].split("const bool touchMenu", 1)[0]
+if "RenderLock lock;" not in link_hit_path or "currentPageLinks.empty()" in link_hit_path:
+    raise AssertionError("link hit tests must read the links and content origin under the render lock")
+if link_hit_path.index("RenderLock lock;") > link_hit_path.index("linkAtPoint("):
+    raise AssertionError("link hit tests must acquire the render lock before reading the page snapshot")
 word_box = "struct WordBox {" + header.split("struct WordBox {", 1)[1].split("  };", 1)[0] + "};"
 action_helpers = "\n".join(line for line in header.splitlines()
                            if "int firstAction() const" in line or "int actionCount() const" in line)
+page_offset_helper = "int pageTopOffset" + header.split("int pageTopOffset", 1)[1].split("  }", 1)[0] + "  }"
+action_helpers += "\n" + page_offset_helper
 clean_word = "const char* cleanWordStart" + source.split("const char* cleanWordStart", 1)[1].split(
     "}  // namespace", 1
 )[0]
@@ -300,6 +330,7 @@ struct ClipSelectionActivity {
   static constexpr size_t MAX_SELECTABLE_WORDS = 240;
   enum class Mode { Clip, Lookup, DefinitionLookup };
   Mode mode = Mode::Clip;
+  std::array<int, 3> pageTopOffsets{};
   bool lookupAvailable = true;
   Renderer renderer;
   Input mappedInput;
@@ -334,6 +365,7 @@ struct EpubReaderActivity {
   struct Section { int currentPage = 0, pageCount = 1; } sectionData;
   Section* section = &sectionData;
   int currentSpineIndex = 0, buildViewportWidth = 480, buildViewportHeight = 800;
+  int currentPageContentTop = 0;
   int clippingAtPoint(const Page&, int, int) const;
   bool drawClippingHighlights(const Page&, int, int, int) const;
 };

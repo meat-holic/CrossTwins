@@ -367,6 +367,84 @@ void Page::render(GfxRenderer& renderer, const int fontId, const int xOffset, co
                              [](const PageElement& element) { return !isBorderBox(element); });
 }
 
+bool Page::conservativeContentBottom(const GfxRenderer& renderer, const int fontId, const float lineCompression,
+                                     int& contentBottom) const {
+  if (elements.empty()) return false;
+
+  // Mixed-font pages use the base origin, independent of the variant LRU state.
+  const auto& loadedFonts = renderer.getFontMap();
+  int bottom = 0;
+  for (const auto& element : elements) {
+    int elementBottom = 0;
+    switch (element->getTag()) {
+      case TAG_PageLine: {
+        const auto& line = static_cast<const PageLine&>(*element);
+        const TextBlock* block = line.getBlock();
+        if (!block || !block->valid()) return false;
+
+        const int lineFontId = block->blockFontId(fontId);
+        if (lineFontId != fontId || loadedFonts.count(lineFontId) == 0) return false;
+        const int spacedHeight = renderer.getLineHeight(lineFontId, lineCompression);
+        const int naturalHeight = renderer.getLineHeight(lineFontId);
+        if (spacedHeight <= 0 || naturalHeight <= 0) return false;
+
+        const int blockAscender = renderer.getFontAscenderSize(lineFontId);
+        if (blockAscender <= 0) return false;
+        int lineAscent = blockAscender;
+        for (uint16_t i = 0; i < block->wordCount(); ++i) {
+          const int wordFontId = block->wordFontId(i, fontId);
+          if (wordFontId != fontId || loadedFonts.count(wordFontId) == 0) return false;
+          const int wordAscender = renderer.getFontAscenderSize(wordFontId);
+          if (wordAscender <= 0) return false;
+          lineAscent = std::max(lineAscent, wordAscender);
+        }
+
+        const int rubyShift = block->getRubyShift(blockAscender);
+        const int lineContentHeight =
+            spacedHeight + lineAscent - blockAscender + rubyShift + std::max(0, naturalHeight - spacedHeight);
+        if (lineContentHeight <= 0) return false;
+        elementBottom = line.yPos + lineContentHeight;
+
+        for (uint16_t i = 0; i < block->wordCount(); ++i) {
+          if ((block->wordStyle(i) & EpdFontFamily::UNDERLINE) == 0) continue;
+          const int wordFontId = block->wordFontId(i, fontId);
+          const int wordAscent = renderer.getFontAscenderSize(wordFontId);
+          int wordY = line.yPos + rubyShift + lineAscent - wordAscent;
+          const auto style = block->wordStyle(i);
+          if ((style & EpdFontFamily::SUP) != 0) {
+            wordY -= lineAscent * 2 / 5;
+          } else if ((style & EpdFontFamily::SUB) != 0) {
+            wordY += lineAscent / 4;
+          }
+          elementBottom = std::max(elementBottom, wordY + wordAscent + 3);
+        }
+        break;
+      }
+      case TAG_PageImage: {
+        const auto& image = static_cast<const PageImage&>(*element).getImageBlock();
+        if (image.getHeight() <= 0) return false;
+        elementBottom = element->yPos + image.getHeight();
+        break;
+      }
+      case TAG_PageHorizontalRule:
+        elementBottom = static_cast<const PageHorizontalRule&>(*element).bottomY(0);
+        break;
+      case TAG_PageDropCap:
+        // Drop cap bounds require glyph metrics; leave the page at its layout origin.
+        return false;
+      case TAG_PageBorderBox:
+        elementBottom = static_cast<const PageBorderBox&>(*element).bottomY();
+        break;
+      default:
+        return false;
+    }
+    bottom = std::max(bottom, elementBottom);
+  }
+
+  contentBottom = bottom;
+  return true;
+}
+
 namespace {
 
 void pageLineInkBounds(const PageLine& line, const GfxRenderer& renderer, const int fontId, const int yOffset,

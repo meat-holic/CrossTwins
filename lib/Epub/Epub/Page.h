@@ -146,6 +146,7 @@ class PageBorderBox final : public PageElement {
   PageElementTag getTag() const override { return TAG_PageBorderBox; }
   static std::unique_ptr<PageBorderBox> deserialize(HalFile& file);
   void renderBackground(GfxRenderer& renderer, int xOffset, int yOffset) const;
+  int bottomY() const { return yPos + height; }
 };
 
 class Page {
@@ -197,6 +198,8 @@ class Page {
   size_t lineCount() const;
   void fillLineInkBounds(const GfxRenderer& renderer, int fontId, int yOffset, PageLineInkBounds* bounds,
                          size_t capacity) const;
+  bool conservativeContentBottom(const GfxRenderer& renderer, int fontId, float lineCompression,
+                                 int& contentBottom) const;
   int bodyLineCount(const GfxRenderer& renderer, int fontId, int xOffset, int yOffset,
                     const PageRenderAssistance& assistance) const;
   void renderImages(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;

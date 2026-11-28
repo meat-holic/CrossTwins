@@ -48,14 +48,15 @@ const char* cleanWordStart(const char* text) {
 ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                              std::vector<std::unique_ptr<Page>> pages, const int marginLeft,
                                              const int marginTop, const int initialX, const int initialY,
-                                             const Mode mode)
+                                             const Mode mode, const PageTopOffsets pageTopOffsets)
     : Activity("ClipSelection", renderer, mappedInput),
       pages(std::move(pages)),
       marginLeft(marginLeft),
       marginTop(marginTop),
       initialX(initialX),
       initialY(initialY),
-      mode(mode) {}
+      mode(mode),
+      pageTopOffsets(pageTopOffsets) {}
 
 ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                              std::span<const std::unique_ptr<Page>> borrowedPages, const int marginLeft,
@@ -204,7 +205,8 @@ bool ClipSelectionActivity::extractWords() {
         WordBox& word = isRtl ? words[lineStart + (rtlWordCount < remaining ? rtlWordCount : rtlWordCount % remaining)]
                               : words[wordCount++];
         word.x = static_cast<int16_t>(marginLeft + line.xPos + block->wordXpos(i));
-        word.y = static_cast<int16_t>(marginTop + line.yPos + rubyShift + block->wordYOffset(renderer, fontId, i));
+        word.y = static_cast<int16_t>(marginTop + pageTopOffset(pageOffset) + line.yPos + rubyShift +
+                                      block->wordYOffset(renderer, fontId, i));
         word.width = static_cast<int16_t>(width);
         word.height = static_cast<int16_t>(renderer.getLineHeight(wordFont));
         word.row = rowCount;
@@ -793,10 +795,10 @@ bool ClipSelectionActivity::renderIncremental() {
   if (left < right && top < bottom) {
     renderer.setClipRect(left, top, right - left, bottom - top);
     auto scope = renderer.getFontCacheManager()->createPrewarmScope();
-    page.render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+    page.render(renderer, fontId, marginLeft + offsetX, marginTop + pageTopOffset(currentPageOffset) + offset);
     scope.endScanAndPrewarm();
     renderer.fillRect(left, top, right - left, bottom - top, false);
-    page.render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+    page.render(renderer, fontId, marginLeft + offsetX, marginTop + pageTopOffset(currentPageOffset) + offset);
     drawSelection();
     renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
   }
@@ -854,9 +856,11 @@ void ClipSelectionActivity::render(RenderLock&&) {
   renderer.setClipRect(safe.x, safe.y, safe.width, safe.height);
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
-  pageAt(currentPageOffset).render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+  pageAt(currentPageOffset)
+      .render(renderer, fontId, marginLeft + offsetX, marginTop + pageTopOffset(currentPageOffset) + offset);
   scope.endScanAndPrewarm();
-  pageAt(currentPageOffset).render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+  pageAt(currentPageOffset)
+      .render(renderer, fontId, marginLeft + offsetX, marginTop + pageTopOffset(currentPageOffset) + offset);
   if (wordCount != 0) drawSelection();
   renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
 

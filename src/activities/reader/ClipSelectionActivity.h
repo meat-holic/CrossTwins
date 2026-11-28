@@ -17,6 +17,9 @@
 
 class ClipSelectionActivity final : public Activity {
  public:
+  static constexpr size_t PAGE_WINDOW = 3;
+  using PageTopOffsets = std::array<int, PAGE_WINDOW>;
+
   enum class Mode : uint8_t { Clip, Lookup, DefinitionLookup };
 
   struct Selection {
@@ -29,7 +32,7 @@ class ClipSelectionActivity final : public Activity {
 
   ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                         std::vector<std::unique_ptr<Page>> pages, int marginLeft, int marginTop, int initialX = -1,
-                        int initialY = -1, Mode mode = Mode::Clip);
+                        int initialY = -1, Mode mode = Mode::Clip, PageTopOffsets pageTopOffsets = {});
 
   // The definition viewer retains these pages until this child exits.
   ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -94,6 +97,9 @@ class ClipSelectionActivity final : public Activity {
   void drawSelection() const;
   bool renderIncremental();
   void ditherGapBetween(const WordBox& a, const WordBox& b, int offsetX, int offset) const;
+  int pageTopOffset(size_t pageOffset) const {
+    return pageOffset < pageTopOffsets.size() ? pageTopOffsets[pageOffset] : 0;
+  }
 
   std::vector<std::unique_ptr<Page>> pages;
   std::span<const std::unique_ptr<Page>> borrowedPages;
@@ -103,6 +109,7 @@ class ClipSelectionActivity final : public Activity {
   const int initialX;
   const int initialY;
   const Mode mode;
+  PageTopOffsets pageTopOffsets{};
   bool lookupAvailable = false;
   OptionPopup actionPopup;
   // ponytail: retain 16 button frames during refresh; increase only if overflow is observed.

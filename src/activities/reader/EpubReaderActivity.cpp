@@ -55,6 +55,7 @@
 #include "SdCardFont.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "VerticalBalance.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
 #include "clippings/ClippingText.h"
@@ -77,7 +78,17 @@ bool xteinkClassPanel() {
 
 constexpr int PAGE_TURN_RATES[] = {1, 1, 3, 6, 12};
 constexpr float bookmarkProgressEpsilon = 0.0001f;
-constexpr int CLIP_SELECTION_PAGE_WINDOW = 3;
+constexpr int CLIP_SELECTION_PAGE_WINDOW = ClipSelectionActivity::PAGE_WINDOW;
+
+int verticalBalanceOffsetForPage(const Page& page, const GfxRenderer& renderer, const int fontId,
+                                 const int viewportHeight, const float lineCompression, const bool enabled) {
+  const int lineAdvance = renderer.getLineHeight(fontId, lineCompression);
+  const int lineContentHeight = std::max(lineAdvance, renderer.getLineHeight(fontId));
+  int contentBottom = -1;
+  if (enabled) page.conservativeContentBottom(renderer, fontId, lineCompression, contentBottom);
+  return calculateVerticalBalanceOffsets(viewportHeight, lineAdvance, lineContentHeight, contentBottom, enabled)
+      .applied;
+}
 
 // Word i's font: headings and CSS font-size runs can differ from the section font.
 int clippingWordFont(const GfxRenderer& renderer, const int fontId, const TextBlock& block, const uint16_t i) {
@@ -572,10 +583,19 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   const uint16_t spineIndex = static_cast<uint16_t>(currentSpineIndex);
   std::vector<std::unique_ptr<Page>> pages;
   pages.reserve(CLIP_SELECTION_PAGE_WINDOW);
+  ClipSelectionActivity::PageTopOffsets pageTopOffsets{};
+  const int fontId = SETTINGS.getReaderFontId();
+  const float lineCompression = SETTINGS.getReaderLineCompression();
+  const bool balancePage = FsHelpers::hasEpubExtension(bookPath);
   for (int pageOffset = 0; pageOffset < CLIP_SELECTION_PAGE_WINDOW && pageNumber + pageOffset < pageCount;
        ++pageOffset) {
     auto page = section->loadPage(pageNumber + pageOffset);
     if (!page) break;
+    if (balancePage) {
+      RenderLock lock;
+      pageTopOffsets[static_cast<size_t>(pageOffset)] =
+          verticalBalanceOffsetForPage(*page, renderer, fontId, buildViewportHeight, lineCompression, true);
+    }
     if (pageOffset == 0 && initialX >= 0 && CLIPPINGS.hasClippings()) {
       RenderLock lock;
       const int clippingIndex = clippingAtPoint(*page, initialX, initialY);
@@ -617,7 +637,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   std::string author = epub->getAuthor();
 
   auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), marginLeft,
-                                                           marginTop, initialX, initialY, mode);
+                                                           marginTop, initialX, initialY, mode, pageTopOffsets);
   if (activity && restoreSelection.valid) activity->setInitialSelection(restoreSelection);
   if (!activity) {
     LOG_ERR("CLIP", "Failed to allocate clipping selection activity");
@@ -654,6 +674,15 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       }
       int top, right, bottom, left;
       renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+      top += SETTINGS.screenMargin;
+      left += SETTINGS.screenMargin;
+      int pageTopOffset = 0;
+      if (FsHelpers::hasEpubExtension(bookPath)) {
+        RenderLock lock;
+        pageTopOffset = verticalBalanceOffsetForPage(*page, renderer, SETTINGS.getReaderFontId(), buildViewportHeight,
+                                                     SETTINGS.getReaderLineCompression(), true);
+      }
+      const int pageTop = top + pageTopOffset;
       std::string chapter = chapterTitle;
       if (section && currentSpineIndex == spineIndex) {
         // TOC anchors are indexed by rendered page, not by the selected word's offset.
@@ -678,9 +707,8 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         vocabulary.series = vocabularyMetadata->series;
         vocabulary.seriesIndex = vocabularyMetadata->seriesIndex;
       }
-      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(
-          renderer, mappedInput, std::move(page), left + SETTINGS.screenMargin, top + SETTINGS.screenMargin,
-          clipping.text, std::move(vocabulary));
+      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(renderer, mappedInput, std::move(page), left,
+                                                                    pageTop, clipping.text, std::move(vocabulary));
       if (!lookup) {
         LOG_ERR("CLIP", "OOM: dictionary lookup activity");
         requestUpdate();
@@ -729,6 +757,11 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
                                    &orientedMarginLeft);
   orientedMarginTop += SETTINGS.screenMargin;
   orientedMarginLeft += SETTINGS.screenMargin;
+  if (FsHelpers::hasEpubExtension(bookPath)) {
+    RenderLock lock;
+    orientedMarginTop += verticalBalanceOffsetForPage(*page, renderer, SETTINGS.getReaderFontId(), buildViewportHeight,
+                                                      SETTINGS.getReaderLineCompression(), true);
+  }
   auto selector = makeUniqueNoThrow<EpubReaderFootnoteSelectActivity>(renderer, mappedInput, std::move(page),
                                                                       orientedMarginLeft, orientedMarginTop);
   if (!selector) {
@@ -1018,14 +1051,19 @@ void EpubReaderActivity::loop() {
   }
 
   // Link taps take priority over the reader-menu and page-turn zones.
-  if (!atEndOfBook && !currentPageLinks.empty() && SETTINGS.touchReaderControls && mappedInput.hasTouch()) {
+  if (!atEndOfBook && SETTINGS.touchReaderControls && mappedInput.hasTouch()) {
     int touchX = 0;
     int touchY = 0;
     if (mappedInput.wasScreenTapped(touchX, touchY)) {
-      const auto* link = EpubReaderUtils::linkAtPoint(currentPageLinks, touchX, touchY, currentPageLinkMarginLeft,
-                                                      currentPageLinkMarginTop);
-      if (link) {
-        navigateToHref(link->href, true);
+      std::string linkHref;
+      {
+        RenderLock lock;
+        const auto* link = EpubReaderUtils::linkAtPoint(currentPageLinks, touchX, touchY, currentPageLinkMarginLeft,
+                                                        currentPageContentTop);
+        if (link) linkHref = link->href;
+      }
+      if (!linkHref.empty()) {
+        navigateToHref(linkHref, true);
         haptic_feedback::touchAction();
         return;
       }
@@ -2158,8 +2196,6 @@ void EpubReaderActivity::renderBook() {
     currentPageFootnotes = std::move(p->footnotes);
     currentPageLinks = std::move(p->links);
     currentPageLinkMarginLeft = orientedMarginLeft;
-    currentPageLinkMarginTop = orientedMarginTop;
-
     const auto start = millis();
     renderContents(std::move(p), orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft);
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
@@ -2305,10 +2341,15 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   assistance.bodyY = orientedMarginTop;
   assistance.bodyWidth = std::max(0, renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight);
   assistance.bodyHeight = std::max(0, renderer.getScreenHeight() - orientedMarginTop - orientedMarginBottom);
+  const int contentTop =
+      orientedMarginTop + verticalBalanceOffsetForPage(*page, renderer, fontId, assistance.bodyHeight,
+                                                       SETTINGS.getReaderLineCompression(),
+                                                       FsHelpers::hasEpubExtension(bookPath));
+  currentPageContentTop = contentTop;
 
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
-  page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  page->render(renderer, fontId, orientedMarginLeft, contentTop);
   // Scan the status bar too: a CJK book/chapter title redirected to the SD
   // fallback font joins the page's single batch prewarm instead of triggering
   // its own SD pass after the scope ends.
@@ -2335,7 +2376,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     }
     if (lineInkBoundsScratch && lineInkBoundsScratchCapacity > 0) {
       const size_t cachedBounds = std::min(requiredBounds, lineInkBoundsScratchCapacity);
-      page->fillLineInkBounds(renderer, fontId, orientedMarginTop, lineInkBoundsScratch.get(), cachedBounds);
+      page->fillLineInkBounds(renderer, fontId, contentTop, lineInkBoundsScratch.get(), cachedBounds);
       assistance.lineInkBounds = lineInkBoundsScratch.get();
       assistance.lineInkBoundsCount = cachedBounds;
     }
@@ -2354,7 +2395,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   lineTrackingPage = section->currentPage;
   lineTrackingRuntimeEnabled = trackingEnabled;
   if (trackingEnabled) {
-    lineTrackingLineCount = page->bodyLineCount(renderer, fontId, orientedMarginLeft, orientedMarginTop, assistance);
+    lineTrackingLineCount = page->bodyLineCount(renderer, fontId, orientedMarginLeft, contentTop, assistance);
     if (trackingPageChanged || trackingModeChanged) {
       const std::optional<LineTrackingDirection> entryDirection =
           trackingPageChanged ? pendingLineTrackingEntryDirection : std::nullopt;
@@ -2376,7 +2417,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   }
 
   const auto renderPageBody = [&] {
-    page->renderWithAssistance(renderer, fontId, orientedMarginLeft, orientedMarginTop, assistance);
+    page->renderWithAssistance(renderer, fontId, orientedMarginLeft, contentTop, assistance);
   };
 
   // Black & White images: the page turns as plain B/W, images dither in the
@@ -2417,25 +2458,25 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool overlapRefresh = tiledGrayscale && grayscale.asyncBase && !pageHasImages;
   auto renderGrayscalePass = [&]() {
     // A4 gray planes replace the full page, including its clipping highlights.
-    if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
+    if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, contentTop, orientedMarginLeft);
     if (absoluteImageGrayscale || needsTextGrayscale) {
       renderPageBody();
     } else {
-      page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+      page->renderImages(renderer, fontId, orientedMarginLeft, contentTop);
     }
     // A4 replaces the whole frame with its gray planes, including the status bar.
     if (absoluteImageGrayscale || BoardConfig::isEegoA4()) renderStatusBar();
   };
 
   if (pageHasImagesNeedingDecode) {
-    page->renderWithImagePlaceholders(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+    page->renderWithImagePlaceholders(renderer, fontId, orientedMarginLeft, contentTop);
     renderStatusBar();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     renderer.clearScreen();
   }
 
   [[maybe_unused]] const bool drewClippingHighlights =
-      drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
+      drawClippingHighlights(*page, fontId, contentTop, orientedMarginLeft);
   renderPageBody();
   renderStatusBar();
   const auto tBwRender = millis();
@@ -2693,7 +2734,7 @@ int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int
       if (width <= 0) continue;
       const uint16_t index = wordIndex++;
       const Rect rect =
-          clippingWordRect(renderer, fontId, line, i, top + SETTINGS.screenMargin, left + SETTINGS.screenMargin, width);
+          clippingWordRect(renderer, fontId, line, i, currentPageContentTop, left + SETTINGS.screenMargin, width);
       if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height) continue;
       const auto range = block->wordSourceRange(i);
       for (size_t j = 0; j < CLIPPINGS.clippingCount(); ++j) {
