@@ -248,6 +248,11 @@ bool listContainsKey(const String& list, const char* key) {
   return false;
 }
 
+int webToggleValue(const SettingInfo& setting, const int value) {
+  // This involution maps the persisted policy to the UI state in both directions.
+  return setting.nameId == StrId::STR_WIDOW_ORPHAN_CONTROL ? !value : value;
+}
+
 }  // namespace
 
 // File listing page template - now using generated headers:
@@ -1638,7 +1643,7 @@ void CrossPointWebServer::handleGetSettings() const {
       case SettingType::TOGGLE: {
         doc["type"] = "toggle";
         if (s.valuePtr) {
-          doc["value"] = static_cast<int>(SETTINGS.*(s.valuePtr));
+          doc["value"] = webToggleValue(s, static_cast<int>(SETTINGS.*(s.valuePtr)));
         }
         break;
       }
@@ -1742,7 +1747,7 @@ void CrossPointWebServer::handlePostSettings() {
 
     switch (s.type) {
       case SettingType::TOGGLE: {
-        const int val = doc[s.key].as<int>() ? 1 : 0;
+        const int val = webToggleValue(s, doc[s.key].as<int>() ? 1 : 0);
         if (s.valuePtr) {
           SETTINGS.*(s.valuePtr) = val;
         }

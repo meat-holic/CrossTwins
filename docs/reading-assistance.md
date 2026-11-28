@@ -340,37 +340,43 @@ reading-assistance overlays. Measure Free Heap/largest block, refresh delay,
 and ghosting on-device. TXT and Markdown keep the base origin; the user will
 check TXT on hardware.
 
-## Widow/orphan control
+## Maximize Text Lines
 
-The Experimental Reading Assistance group includes **Widow/Orphan Control**
-(Korean: **문단 고립 행 방지**). It defaults to enabled. Existing settings JSON
-without this field loads as enabled, preserving the previous pagination policy.
+The Experimental Reading Assistance group includes **Maximize Text Lines**
+(Korean: **본문 행 채우기**). The checkbox defaults to off. Its persisted
+`widowOrphanControlEnabled` field remains enabled by default, so existing
+settings JSON without the field keeps the previous pagination policy. The
+on-device and web settings both display the inverse of the persisted field and
+map edits back to that field.
 
-When disabled, the EPUB paginator skips only the general paragraph first-line
-and last-line carry rules. It retains the existing fit test, so a line that does
-not fit the physical text viewport still starts on the next page. Heading
-`keepWithNext`, image and table placement, forced breaks, CSS layout, and vertical
-balance remain active. TXT pagination is unchanged.
+When the checkbox is on, the EPUB reader disables only the general paragraph
+first-line and last-line carry rules. The existing physical viewport fit test
+still moves a line that does not fit to the next page. Heading `keepWithNext`,
+image and table placement, forced breaks, CSS layout, and vertical balance
+remain active. When the checkbox is off, Widow/Orphan control stays enabled.
+TXT pagination is unchanged.
 
 The reader resolves the effective policy from the current file format before
 cache validation, pagination, deferred partial builds, and clipping-anchor
 signature checks. TXT and Markdown always use the existing enabled policy;
 their page layout and cache identity do not depend on this setting.
 
-The approved v80 cache contract adds one policy byte to the Section header and
-uses partial marker `0xCA`. A v79 completed cache or `0xCB` partial is discarded
-and rebuilt at the existing path. Page/TextBlock records, index layout, and
+The approved v80 cache contract stores the existing `widowOrphanControlEnabled`
+policy byte in the Section header and uses partial marker `0xCA`. A v79
+completed cache or `0xCB` partial is discarded and rebuilt at the existing
+path. Page/TextBlock records, index layout, and
 `progress.bin` remain unchanged. Cache validation compares the policy byte, so
 switching the option in either direction rebuilds each section as it is opened.
 Reflow continues to restore position using the saved visible-text offset where
 available; chapter page counts can change. KOReader synchronization continues
-to use text offsets and chapter anchors. The clipping/word-anchor signature is
-unchanged for the default enabled policy and differs when the option is off.
+to use text offsets and chapter anchors. The clipping/word-anchor signature
+stays unchanged with **Maximize Text Lines** off and changes when it is on.
 
 Host fixtures reproduce the general paragraph carry behavior and verify both
 settings, the heading keep-with-next rule, and cache/signature version checks.
-The user's observed EPUB pages 51/52 were not instrumented, so whether that
-specific page break came from widow/orphan carry remains unconfirmed. Verify the
-same book and layout on X3/X4 with the setting enabled and disabled, including
-page/chapter boundaries and restored progress. Device behavior and full cache
-rebuild timing remain pending hardware validation.
+On-device testing confirmed that disabling Widow/Orphan control reduced the
+observed bottom whitespace. The specific carry event on the reported EPUB
+pages 51/52 was not instrumented, so that page break's exact cause remains
+unconfirmed. This UI polarity change maps **Maximize Text Lines** on to the
+same persisted policy that produced the observed result; verify the new label,
+setting persistence, page/chapter boundaries, and restored progress on X3/X4.

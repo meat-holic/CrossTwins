@@ -795,7 +795,7 @@ bool TextSettingsActivity::assistanceRowChecked(const int row) const {
     case AssistanceRow::LineTracking:
       return SETTINGS.lineTrackingEnabled;
     case AssistanceRow::WidowOrphanControl:
-      return SETTINGS.widowOrphanControlEnabled;
+      return !SETTINGS.widowOrphanControlEnabled;
     default:
       return false;
   }

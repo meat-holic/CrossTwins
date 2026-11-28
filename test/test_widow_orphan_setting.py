@@ -23,16 +23,21 @@ class WidowOrphanSettingTest(unittest.TestCase):
         self.assertIn("doc[info.key] = s.*(info.valuePtr);", settings_json)
         self.assertIn("uint8_t v = doc[info.key] | fieldDefault;", settings_json)
 
-    def test_ui_exposes_a_persisted_toggle_with_the_required_locale_labels(self):
+    def test_ui_exposes_inverse_toggle_with_the_required_locale_labels(self):
         activity = (ROOT / "src/activities/settings/TextSettingsActivity.cpp").read_text(encoding="utf-8")
         english = (ROOT / "lib/I18n/translations/english.yaml").read_text(encoding="utf-8")
         korean = (ROOT / "lib/I18n/translations/korean.yaml").read_text(encoding="utf-8")
+        web_server = (ROOT / "src/network/CrossPointWebServer.cpp").read_text(encoding="utf-8")
 
         self.assertIn("visibleAssistanceRows_.push_back(AssistanceRow::WidowOrphanControl);", activity)
         self.assertIn("case AssistanceRow::WidowOrphanControl:\n      return 1;", activity)
         self.assertIn("SETTINGS.widowOrphanControlEnabled = !SETTINGS.widowOrphanControlEnabled;", activity)
-        self.assertIn('STR_WIDOW_ORPHAN_CONTROL: "Widow/Orphan Control"', english)
-        self.assertIn('STR_WIDOW_ORPHAN_CONTROL: "\uBB38\uB2E8 \uACE0\uB9BD \uD589 \uBC29\uC9C0"', korean)
+        self.assertIn("case AssistanceRow::WidowOrphanControl:\n      return !SETTINGS.widowOrphanControlEnabled;", activity)
+        self.assertIn('STR_WIDOW_ORPHAN_CONTROL: "Maximize Text Lines"', english)
+        self.assertIn('STR_WIDOW_ORPHAN_CONTROL: "\uBCF8\uBB38 \uD589 \uCC44\uC6B0\uAE30"', korean)
+        self.assertIn("setting.nameId == StrId::STR_WIDOW_ORPHAN_CONTROL ? !value : value", web_server)
+        self.assertIn('doc["value"] = webToggleValue(s, static_cast<int>(SETTINGS.*(s.valuePtr)))', web_server)
+        self.assertIn("webToggleValue(s, doc[s.key].as<int>() ? 1 : 0)", web_server)
 
     def test_reader_uses_the_format_resolved_spec_for_cache_builds_and_anchors(self):
         reader = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text(encoding="utf-8")

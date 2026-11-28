@@ -98,11 +98,15 @@ layout, cache path, and `progress.bin` format are unchanged. Completed and
 partial caches from v79 (`0xCB`) are rejected and rebuilt at the existing path;
 the v80 partial marker is `0xCA`.
 
-The default enabled policy preserves the previous pagination and clipping
-signature. Disabling it changes the render-spec signature so cached clipping
-word anchors are not reused across the pagination change. The setting is stored
-in the normal settings JSON; missing fields load as enabled. Progress remains
-based on the existing visible-text/codepoint offset mapping.
+The persisted `widowOrphanControlEnabled` default remains enabled, preserving
+the previous pagination and clipping signature. On-device and web settings
+present its inverse as **Maximize Text Lines** (Korean: **본문 행 채우기**),
+which defaults off; turning it on disables the general paragraph carry rules.
+When `widowOrphanControlEnabled` is false, the render-spec signature changes
+so cached clipping word anchors are not reused across the pagination change.
+The setting is stored in the normal settings JSON; missing fields load as
+enabled. Progress remains based on the existing visible-text/codepoint offset
+mapping.
 
 TXT and Markdown readers resolve the effective policy to enabled regardless
 of this EPUB-only setting, preserving their prior pagination and cache identity.
