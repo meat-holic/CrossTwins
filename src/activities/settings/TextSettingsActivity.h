@@ -57,6 +57,7 @@ class TextSettingsActivity final : public UiTabListActivity {
     GuidelinePosition,
     LineTracking,
     LineTrackingButtons,
+    WidowOrphanControl,
     Count
   };
 

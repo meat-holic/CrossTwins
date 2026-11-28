@@ -3256,7 +3256,7 @@ int ChapterHtmlSlimParser::prepareBlockFont(ParsedText& text, const float scale)
 
 size_t ChapterHtmlSlimParser::linesToCarry(size_t& paragraphLines) const {
   paragraphLines = 0;
-  if (layoutParagraph && !layoutParagraphHasDropCap) {
+  if (widowOrphanControlEnabled && layoutParagraph && !layoutParagraphHasDropCap) {
     if (paragraphLinesOnPage == 1) {
       paragraphLines = 1;  // the paragraph's first line would sit alone at the page bottom
     } else if (paragraphLinesOnPage >= 2 && layoutParagraph->linesAfterCurrentLine() == 0) {

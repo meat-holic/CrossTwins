@@ -17,6 +17,7 @@
 #include <Memory.h>
 #include <StatusBarMemoryTitle.h>
 #include <TrustedTime.h>
+#include <Txt.h>
 #include <WiFi.h>
 #include <esp_system.h>
 
@@ -623,7 +624,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     return;
   }
   const uint32_t layoutSignature =
-      readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
+      readerRenderSpecSignature(renderSpecForCurrentBook(buildViewportWidth, buildViewportHeight));
 
   int marginTop, marginRight, marginBottom, marginLeft;
   renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
@@ -849,7 +850,7 @@ void EpubReaderActivity::loop() {
     if (lock.ownsLock() && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
         !partialRebuildStartFailed && !bleturner::holdsHeap() &&
         section->currentPage + PARTIAL_REBUILD_START_MARGIN >= static_cast<int>(section->pageCount)) {
-      const ReaderRenderSpec buildSpec = SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight);
+      const ReaderRenderSpec buildSpec = renderSpecForCurrentBook(buildViewportWidth, buildViewportHeight);
       if (!section->startBuild(buildSpec)) {
         partialRebuildStartFailed = true;
         LOG_ERR("ERS", "Failed to start deferred partial extension build");
@@ -1858,6 +1859,14 @@ void EpubReaderActivity::onReturnFromEndOfBook() {
 // parser and its page LUT are freed soon (and a radio stopped for the build comes back with no
 // parser alive). Not while the radio holds the heap, and not in a spine whose background build
 // failed.
+ReaderRenderSpec EpubReaderActivity::renderSpecForCurrentBook(const uint16_t viewportWidth,
+                                                              const uint16_t viewportHeight) const {
+  ReaderRenderSpec spec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
+  const bool isEpub = epub && !Txt::isTxtOrMd(epub->getPath());
+  spec.widowOrphanControlEnabled = resolveWidowOrphanControlForFormat(isEpub, spec.widowOrphanControlEnabled);
+  return spec;
+}
+
 bool EpubReaderActivity::backgroundBuildWanted() const {
   return section && section->isBuilding() && !bleturner::holdsHeap() && currentSpineIndex != backgroundBuildFailedSpine;
 }
@@ -1930,7 +1939,7 @@ void EpubReaderActivity::renderBook() {
   buildViewportWidth = viewportWidth;
   buildViewportHeight = viewportHeight;
 
-  const ReaderRenderSpec renderSpec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
+  const ReaderRenderSpec renderSpec = renderSpecForCurrentBook(viewportWidth, viewportHeight);
 
   if (!section) {
     idlePrewarmOffset = 0;
@@ -2718,7 +2727,7 @@ int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int
   renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
   const int fontId = SETTINGS.getReaderFontId();
   const uint32_t signature =
-      readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
+      readerRenderSpecSignature(renderSpecForCurrentBook(buildViewportWidth, buildViewportHeight));
   uint16_t wordIndex = 0;
   for (const auto& element : page.elements) {
     if (element->getTag() != TAG_PageLine) continue;
@@ -2763,7 +2772,7 @@ bool EpubReaderActivity::drawClippingHighlights(const Page& page, const int font
   size_t highlightedWords = 0;
   const uint16_t currentPage = static_cast<uint16_t>(section->currentPage);
   const uint32_t layoutSignature =
-      readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
+      readerRenderSpecSignature(renderSpecForCurrentBook(buildViewportWidth, buildViewportHeight));
   const auto isHighlighted = [&](const uint16_t wordIndex, const TextBlock::SourceRange range) {
     // ponytail: scan at most 256 C3 / 1024 S3 clippings per word; index by chapter if this becomes slow.
     for (size_t index = 0; index < CLIPPINGS.clippingCount(); ++index) {

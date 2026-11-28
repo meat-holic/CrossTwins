@@ -1,0 +1,50 @@
+"""Static contract checks for the persisted EPUB widow/orphan setting."""
+
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class WidowOrphanSettingTest(unittest.TestCase):
+    def test_default_is_enabled_and_generic_json_preserves_it(self):
+        settings_header = (ROOT / "src/CrossPointSettings.h").read_text(encoding="utf-8")
+        settings_list = (ROOT / "src/SettingsList.cpp").read_text(encoding="utf-8")
+        settings_json = (ROOT / "src/CrossPointSettings.cpp").read_text(encoding="utf-8")
+
+        self.assertIn("uint8_t widowOrphanControlEnabled = 1;", settings_header)
+        normalized_settings_list = " ".join(settings_list.split())
+        self.assertIn(
+            'SettingInfo::Toggle(StrId::STR_WIDOW_ORPHAN_CONTROL, &CrossPointSettings::widowOrphanControlEnabled, '
+            '"widowOrphanControlEnabled"',
+            normalized_settings_list,
+        )
+        self.assertIn("doc[info.key] = s.*(info.valuePtr);", settings_json)
+        self.assertIn("uint8_t v = doc[info.key] | fieldDefault;", settings_json)
+
+    def test_ui_exposes_a_persisted_toggle_with_the_required_locale_labels(self):
+        activity = (ROOT / "src/activities/settings/TextSettingsActivity.cpp").read_text(encoding="utf-8")
+        english = (ROOT / "lib/I18n/translations/english.yaml").read_text(encoding="utf-8")
+        korean = (ROOT / "lib/I18n/translations/korean.yaml").read_text(encoding="utf-8")
+
+        self.assertIn("visibleAssistanceRows_.push_back(AssistanceRow::WidowOrphanControl);", activity)
+        self.assertIn("case AssistanceRow::WidowOrphanControl:\n      return 1;", activity)
+        self.assertIn("SETTINGS.widowOrphanControlEnabled = !SETTINGS.widowOrphanControlEnabled;", activity)
+        self.assertIn('STR_WIDOW_ORPHAN_CONTROL: "Widow/Orphan Control"', english)
+        self.assertIn('STR_WIDOW_ORPHAN_CONTROL: "\uBB38\uB2E8 \uACE0\uB9BD \uD589 \uBC29\uC9C0"', korean)
+
+    def test_reader_uses_the_format_resolved_spec_for_cache_builds_and_anchors(self):
+        reader = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text(encoding="utf-8")
+
+        self.assertIn("Txt::isTxtOrMd(epub->getPath())", reader)
+        self.assertIn(
+            "resolveWidowOrphanControlForFormat(isEpub, spec.widowOrphanControlEnabled)",
+            reader,
+        )
+        self.assertEqual(reader.count("SETTINGS.readerRenderSpec("), 1)
+        self.assertGreaterEqual(reader.count("renderSpecForCurrentBook("), 6)
+
+
+if __name__ == "__main__":
+    unittest.main()

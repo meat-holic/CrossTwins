@@ -30,7 +30,24 @@ struct ReaderRenderSpec {
   bool focusReadingEnabled = false;
   uint8_t bionicReadingStage = 5;
   PublisherFonts publisherFonts = PublisherFonts::Off;
+  bool widowOrphanControlEnabled = true;
 };
+
+constexpr bool resolveWidowOrphanControlForFormat(const bool isEpub, const bool settingEnabled) {
+  return !isEpub || settingEnabled;
+}
+
+constexpr bool readerRenderSpecsMatch(const ReaderRenderSpec& left, const ReaderRenderSpec& right) {
+  return left.fontId == right.fontId && left.lineCompression == right.lineCompression &&
+         left.extraParagraphSpacing == right.extraParagraphSpacing &&
+         left.paragraphIndentSpaces == right.paragraphIndentSpaces && left.characterSpacing == right.characterSpacing &&
+         left.wordSpacingPercent == right.wordSpacingPercent && left.paragraphAlignment == right.paragraphAlignment &&
+         left.viewportWidth == right.viewportWidth && left.viewportHeight == right.viewportHeight &&
+         left.hyphenationEnabled == right.hyphenationEnabled && left.embeddedStyle == right.embeddedStyle &&
+         left.imageRendering == right.imageRendering && left.focusReadingEnabled == right.focusReadingEnabled &&
+         left.bionicReadingStage == right.bionicReadingStage && left.publisherFonts == right.publisherFonts &&
+         left.widowOrphanControlEnabled == right.widowOrphanControlEnabled;
+}
 
 // Stable signature for clipping anchors. Page-local word ordinals are valid
 // only for the exact layout that produced them.
@@ -57,5 +74,7 @@ inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
   mix(spec.focusReadingEnabled);
   mix(spec.focusReadingEnabled ? spec.bionicReadingStage : 5);
   mix(static_cast<uint8_t>(spec.publisherFonts));
+  // Keep the existing signature when the default policy is active; disabled layout needs its own anchor identity.
+  if (!spec.widowOrphanControlEnabled) mix(0x574F4300U);
   return signature == 0 ? 1 : signature;
 }

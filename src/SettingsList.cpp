@@ -136,6 +136,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          {StrId::STR_LINE_TRACKING_FRONT_MAPPING, StrId::STR_LINE_TRACKING_SIDE_MAPPING},
                          "lineTrackingButtonMapping", StrId::STR_CAT_READER)
            .withTextSettings());
+  emit(SettingInfo::Toggle(StrId::STR_WIDOW_ORPHAN_CONTROL, &CrossPointSettings::widowOrphanControlEnabled,
+                           "widowOrphanControlEnabled", StrId::STR_CAT_READER)
+           .withTextSettings());
   emit(SettingInfo::Toggle(StrId::STR_HYPHENATION, &CrossPointSettings::hyphenationEnabled, "hyphenationEnabled",
                            StrId::STR_CAT_READER)
            .withTextSettings());

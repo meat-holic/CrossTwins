@@ -272,6 +272,7 @@ class EpubReaderActivity final : public ReaderActivity {
   std::string getBookThumbBmpPath() const override { return epub ? epub->getThumbBmpPath() : ""; }
   int getProgressBasisPoints() const override;
   void renderBook() override;
+  ReaderRenderSpec renderSpecForCurrentBook(uint16_t viewportWidth, uint16_t viewportHeight) const;
   void onEndOfBookRendered() override;
 
  public:

@@ -73,6 +73,7 @@ class ChapterHtmlSlimParserTest : public ::testing::TestWithParam<const char*> {
                                static_cast<uint16_t>(renderer.getScreenHeight()),
                                false,
                                false,
+                               true,
                                {},
                                true,
                                "",
@@ -2329,6 +2330,12 @@ class ChapterWidowOrphanTest : public ChapterBlockDecorationTest {
     for (const auto& element : pages[index]->elements) count += element->getTag() == TAG_PageLine;
     return count;
   }
+  size_t linesOnCurrentPage() const {
+    size_t count = 0;
+    if (!parser.currentPage) return count;
+    for (const auto& element : parser.currentPage->elements) count += element->getTag() == TAG_PageLine;
+    return count;
+  }
 };
 
 TEST_F(ChapterWidowOrphanTest, LoneFirstLineMovesToNextPage) {
@@ -2336,6 +2343,14 @@ TEST_F(ChapterWidowOrphanTest, LoneFirstLineMovesToNextPage) {
   paragraph(13 * 3);  // its first line would be alone at the page bottom
   ASSERT_GE(pages.size(), 1u);
   EXPECT_EQ(linesOnPage(0), 4u);
+}
+
+TEST_F(ChapterWidowOrphanTest, DisabledControlKeepsFittingFirstParagraphLine) {
+  parser.widowOrphanControlEnabled = false;
+  paragraph(13 * 4);
+  paragraph(13 * 3);
+  ASSERT_GE(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 5u);
 }
 
 TEST_F(ChapterWidowOrphanTest, LoneLastLineTakesALineAlong) {
@@ -2347,12 +2362,35 @@ TEST_F(ChapterWidowOrphanTest, LoneLastLineTakesALineAlong) {
   EXPECT_EQ(firstOnNext.yPos, 0);
 }
 
+TEST_F(ChapterWidowOrphanTest, DisabledControlAllowsLastParagraphLineAtPageStart) {
+  parser.widowOrphanControlEnabled = false;
+  paragraph(13 * 5 + 3);  // the sixth line remains on page two instead of being pulled back
+  paragraph(13);
+  ASSERT_GE(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 5u);
+  const auto& firstOnNext = *parser.currentPage->elements.front();
+  EXPECT_EQ(firstOnNext.yPos, 0);
+}
+
 TEST_F(ChapterWidowOrphanTest, HeadingMovesWithTheParagraphAfterIt) {
   paragraph(13 * 4);  // four lines
   open("h2", nullptr);
   text("Heading");
   close("h2");        // fits as the page's fifth line
   paragraph(13 * 3);  // cannot start on this page
+  ASSERT_GE(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 4u);
+  const auto& first = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
+  EXPECT_STREQ(first.wordText(0), "Heading");
+}
+
+TEST_F(ChapterWidowOrphanTest, DisabledControlKeepsHeadingWithFollowingParagraph) {
+  parser.widowOrphanControlEnabled = false;
+  paragraph(13 * 4);
+  open("h2", nullptr);
+  text("Heading");
+  close("h2");
+  paragraph(13 * 3);
   ASSERT_GE(pages.size(), 1u);
   EXPECT_EQ(linesOnPage(0), 4u);
   const auto& first = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
@@ -2374,6 +2412,15 @@ TEST_F(ChapterWidowOrphanTest, TwoLineParagraphMovesWhole) {
   paragraph(13 * 2);  // one line fits: moving just one would orphan, so both move
   ASSERT_GE(pages.size(), 1u);
   EXPECT_EQ(linesOnPage(0), 4u);
+}
+
+TEST_F(ChapterWidowOrphanTest, DisabledControlAllowsTwoLineParagraphToSplit) {
+  parser.widowOrphanControlEnabled = false;
+  paragraph(13 * 4);
+  paragraph(13 * 2);
+  ASSERT_GE(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 5u);
+  EXPECT_EQ(linesOnCurrentPage(), 1u);
 }
 
 TEST_F(ChapterHtmlSlimParserTest, PassesIndentSettingsToNewTextBlock) {

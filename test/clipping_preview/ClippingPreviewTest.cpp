@@ -1,4 +1,5 @@
 #include <Epub/ReaderRenderSpec.h>
+#include <Epub/SectionCacheFormat.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -319,6 +320,39 @@ TEST(ClippingHighlight, LegacySignatureIncludesPublisherFontMode) {
   EXPECT_NE(off, accents);
   EXPECT_NE(off, all);
   EXPECT_NE(accents, all);
+}
+
+TEST(ClippingHighlight, WidowOrphanPolicyPreservesEnabledSignatureAndSeparatesDisabledAnchors) {
+  ReaderRenderSpec spec;
+  const uint32_t enabledSignature = readerRenderSpecSignature(spec);
+  EXPECT_EQ(enabledSignature, 0x3A8FBBDCU);
+  EXPECT_TRUE(spec.widowOrphanControlEnabled);
+
+  spec.widowOrphanControlEnabled = false;
+  EXPECT_NE(readerRenderSpecSignature(spec), enabledSignature);
+  EXPECT_FALSE(readerRenderSpecsMatch(ReaderRenderSpec{}, spec));
+
+  spec.widowOrphanControlEnabled = true;
+  EXPECT_EQ(readerRenderSpecSignature(spec), enabledSignature);
+  EXPECT_TRUE(readerRenderSpecsMatch(ReaderRenderSpec{}, spec));
+}
+
+TEST(WidowOrphanPolicy, UserSettingOnlyAppliesToEpubPagination) {
+  EXPECT_TRUE(resolveWidowOrphanControlForFormat(false, false));
+  EXPECT_FALSE(resolveWidowOrphanControlForFormat(true, false));
+  EXPECT_TRUE(resolveWidowOrphanControlForFormat(true, true));
+}
+
+TEST(SectionCacheFormat, AdvancesOnlyTheSectionCacheContract) {
+  EXPECT_EQ(section_cache_format::SECTION_FILE_VERSION, 80);
+  EXPECT_EQ(section_cache_format::SECTION_FILE_PARTIAL_VERSION, 0xCA);
+  EXPECT_EQ(section_cache_format::HEADER_SIZE, 47u);
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(79));
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(0xCB));
+  EXPECT_TRUE(section_cache_format::isSupportedVersion(80));
+  EXPECT_TRUE(section_cache_format::isSupportedVersion(0xCA));
+  EXPECT_TRUE(section_cache_format::isPartialVersion(0xCA));
+  EXPECT_FALSE(section_cache_format::isPartialVersion(80));
 }
 
 TEST(SelectionGeometry, KeepsCursorClearOfHintsOnEitherAxis) {

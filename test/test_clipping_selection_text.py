@@ -366,6 +366,11 @@ struct EpubReaderActivity {
   Section* section = &sectionData;
   int currentSpineIndex = 0, buildViewportWidth = 480, buildViewportHeight = 800;
   int currentPageContentTop = 0;
+  ReaderRenderSpec renderSpecForCurrentBook(int width, int height) const {
+    ReaderRenderSpec spec = SETTINGS.readerRenderSpec(width, height);
+    spec.widowOrphanControlEnabled = resolveWidowOrphanControlForFormat(true, spec.widowOrphanControlEnabled);
+    return spec;
+  }
   int clippingAtPoint(const Page&, int, int) const;
   bool drawClippingHighlights(const Page&, int, int, int) const;
 };

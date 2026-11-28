@@ -141,6 +141,7 @@ void TextSettingsActivity::rebuildRowItems() {
     }
     visibleAssistanceRows_.push_back(AssistanceRow::LineTracking);
     if (SETTINGS.lineTrackingEnabled) visibleAssistanceRows_.push_back(AssistanceRow::LineTrackingButtons);
+    visibleAssistanceRows_.push_back(AssistanceRow::WidowOrphanControl);
   }
 
   const int count = listCount();
@@ -657,6 +658,8 @@ StrId TextSettingsActivity::assistanceRowNameId(const AssistanceRow row) const {
       return StrId::STR_LINE_TRACKING;
     case AssistanceRow::LineTrackingButtons:
       return StrId::STR_LINE_TRACKING_BUTTONS;
+    case AssistanceRow::WidowOrphanControl:
+      return StrId::STR_WIDOW_ORPHAN_CONTROL;
     case AssistanceRow::Count:
       return StrId::STR_NONE_OPT;
   }
@@ -668,6 +671,7 @@ uint8_t TextSettingsActivity::assistanceRowIndentDepth(const AssistanceRow row) 
     case AssistanceRow::FocusReading:
     case AssistanceRow::ReadingGuidelines:
     case AssistanceRow::LineTracking:
+    case AssistanceRow::WidowOrphanControl:
       return 1;
     case AssistanceRow::BionicStrength:
     case AssistanceRow::GuidelinePattern:
@@ -714,6 +718,9 @@ void TextSettingsActivity::confirmAssistanceRow(int row) {
       SETTINGS.lineTrackingEnabled = !SETTINGS.lineTrackingEnabled;
       rebuildRowItems();
       activeNav().followOnBuild = true;
+      break;
+    case AssistanceRow::WidowOrphanControl:
+      SETTINGS.widowOrphanControlEnabled = !SETTINGS.widowOrphanControlEnabled;
       break;
     case AssistanceRow::BionicStrength:
       optionPopup_.show(StrId::STR_BIONIC_STRENGTH, BIONIC_IDS, static_cast<int>(std::size(BIONIC_IDS)),
@@ -787,6 +794,8 @@ bool TextSettingsActivity::assistanceRowChecked(const int row) const {
       return SETTINGS.readingGuidelinesEnabled;
     case AssistanceRow::LineTracking:
       return SETTINGS.lineTrackingEnabled;
+    case AssistanceRow::WidowOrphanControl:
+      return SETTINGS.widowOrphanControlEnabled;
     default:
       return false;
   }
