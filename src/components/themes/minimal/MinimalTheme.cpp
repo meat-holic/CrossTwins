@@ -1,6 +1,9 @@
 #include "MinimalTheme.h"
 
 #include <Bitmap.h>
+#include <BitmapHelpers.h>
+#include <Epub/converters/PngToFramebufferConverter.h>
+#include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HalStorage.h>
@@ -9,7 +12,9 @@
 #include <Memory.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
+#include <string_view>
 
 #include "CrossPointSettings.h"
 #include "RecentBooksStore.h"
@@ -69,6 +74,42 @@ bool MinimalTheme::drawBackground(GfxRenderer& renderer, const Rect contentArea,
     return false;
   };
 
+  if (FsHelpers::hasPngExtension(std::string_view{imagePath})) {
+    PngToFramebufferConverter decoder;
+    ImageDimensions dimensions{};
+    if (!decoder.getDimensions(imagePath, dimensions)) {
+      LOG_ERR("MIN", "%s", tr(STR_BACKGROUND_IMAGE_INVALID));
+      return clearContent();
+    }
+
+    const auto placement = minimal_home::centerCropImage(
+        {contentArea.x, contentArea.y, contentArea.width, contentArea.height}, dimensions.width, dimensions.height);
+    if (placement.width <= 0 || placement.height <= 0) return clearContent();
+
+    RenderConfig config{};
+    config.x = placement.x;
+    config.y = placement.y;
+    config.maxWidth = placement.width;
+    config.maxHeight = placement.height;
+    config.useExactDimensions = true;
+    config.useDithering = false;
+    config.sourceCropX = placement.cropX;
+    config.sourceCropY = placement.cropY;
+
+    const auto previousClip = renderer.getClipRect();
+    renderer.setClipRect(contentArea.x, contentArea.y, contentArea.width, contentArea.height);
+    const bool drawn = renderer.getRenderMode() == GfxRenderer::BW
+                           ? decoder.decodeToFramebufferAtkinson1Bit(imagePath, renderer, config)
+                           : decoder.decodeToFramebuffer(imagePath, renderer, config);
+    if (drawn) renderer.preserveImagePolarity(placement.x, placement.y, placement.width, placement.height);
+    renderer.setClipRect(previousClip[0], previousClip[1], previousClip[2], previousClip[3]);
+    if (!drawn) {
+      LOG_ERR("MIN", "%s", tr(STR_BACKGROUND_IMAGE_LOAD_FAILED));
+      return clearContent();
+    }
+    return true;
+  }
+
   HalFile file;
   if (!Storage.openFileForRead("MINIMAL", imagePath, file) || !file) {
     LOG_DBG("MIN", "%s", tr(STR_BACKGROUND_IMAGE_LOAD_FAILED));
@@ -95,8 +136,47 @@ bool MinimalTheme::drawBackground(GfxRenderer& renderer, const Rect contentArea,
 
   const auto previousClip = renderer.getClipRect();
   renderer.setClipRect(contentArea.x, contentArea.y, contentArea.width, contentArea.height);
-  const bool drawn = renderer.drawBitmap(*bitmap, placement.x, placement.y, contentArea.width, contentArea.height,
-                                         placement.cropX, placement.cropY);
+  bool drawn = false;
+  if (bitmap->is1Bit() || renderer.getRenderMode() != GfxRenderer::BW) {
+    drawn = renderer.drawBitmap(*bitmap, placement.x, placement.y, contentArea.width, contentArea.height,
+                                placement.cropX, placement.cropY);
+  } else {
+    const int bitmapWidth = bitmap->getWidth();
+    const int bitmapHeight = bitmap->getHeight();
+    const int cropPixelsX = static_cast<int>(std::floor(bitmapWidth * placement.cropX / 2.0f));
+    const int cropPixelsY = static_cast<int>(std::floor(bitmapHeight * placement.cropY / 2.0f));
+    const float croppedWidth = (1.0f - placement.cropX) * bitmapWidth;
+    const float croppedHeight = (1.0f - placement.cropY) * bitmapHeight;
+    const float scale = std::min(1.0f, std::min(static_cast<float>(contentArea.width) / croppedWidth,
+                                                static_cast<float>(contentArea.height) / croppedHeight));
+    const int outputWidth = placement.width;
+    const int outputHeight = placement.height;
+    auto rowScratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(bitmapWidth) + bitmap->getRowBytes());
+    Atkinson1BitDitherer ditherer(outputWidth);
+    if (!rowScratch || !ditherer.isValid()) {
+      LOG_ERR("MIN", "Background dither scratch unavailable; using standard B/W rendering");
+      drawn = renderer.drawBitmap(*bitmap, placement.x, placement.y, contentArea.width, contentArea.height,
+                                  placement.cropX, placement.cropY);
+    } else {
+      auto* const grayRow = rowScratch.get();
+      auto* const bmpRow = grayRow + bitmapWidth;
+      drawn = true;
+      for (int outputY = 0; outputY < outputHeight; outputY++) {
+        const int sourceY = cropPixelsY + static_cast<int>(std::floor(outputY / scale));
+        if (bitmap->readRowGray(sourceY, grayRow, bmpRow) != BmpReaderError::Ok) {
+          drawn = false;
+          break;
+        }
+        for (int outputX = 0; outputX < outputWidth; outputX++) {
+          const int sourceX = cropPixelsX + static_cast<int>(std::floor(outputX / scale));
+          const bool black = ditherer.processPixel(grayRow[sourceX], outputX) == 0;
+          renderer.drawPixel(placement.x + outputX, placement.y + outputY, black);
+        }
+        ditherer.nextRow();
+      }
+      if (drawn) renderer.preserveImagePolarity(placement.x, placement.y, outputWidth, outputHeight);
+    }
+  }
   renderer.setClipRect(previousClip[0], previousClip[1], previousClip[2], previousClip[3]);
   if (!drawn) {
     LOG_ERR("MIN", "%s", tr(STR_BACKGROUND_IMAGE_LOAD_FAILED));

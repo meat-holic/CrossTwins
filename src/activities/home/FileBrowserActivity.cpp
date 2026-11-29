@@ -111,7 +111,8 @@ void FileBrowserActivity::loadFiles() {
 
     const std::string_view filename{name};
     if (mode == Mode::PickFirmware) return FsHelpers::checkFileExtension(filename, ".bin");
-    if (mode == Mode::PickBackgroundImage) return FsHelpers::checkFileExtension(filename, ".bmp");
+    if (mode == Mode::PickBackgroundImage)
+      return FsHelpers::hasBmpExtension(filename) || FsHelpers::hasPngExtension(filename);
     return FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
            FsHelpers::hasImageExtension(filename);
   };

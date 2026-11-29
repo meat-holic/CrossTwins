@@ -19,7 +19,7 @@ VERSION_RE = re.compile(
 MAX_COMPONENT = (1 << 32) - 1
 DEVICES = tuple(dict.fromkeys(entry["device"] for entry in POLICY["boards"]))
 LEGACY_STABLE_RC_TAG = "2.0.0-rc2.rev.2"
-STABLE_RC_RELEASE_TAG = "2.1.0-rc2.rev.1"
+STABLE_RC_RELEASE_TAGS = {"2.1.0-rc2.rev.1", "2.1.0-rc2.rev.2"}
 
 
 def normalize_tag(tag: str) -> str:
@@ -39,11 +39,16 @@ def validate_release_tag(tag: str, configured_version: str, prerelease: bool) ->
     is_rc = "-rc" in version
 
     if prerelease:
-        if version in (LEGACY_STABLE_RC_TAG, STABLE_RC_RELEASE_TAG) or not is_rc or base_version != configured_base:
+        if (
+            version == LEGACY_STABLE_RC_TAG
+            or version in STABLE_RC_RELEASE_TAGS
+            or not is_rc
+            or base_version != configured_base
+        ):
             raise ValueError(f"prerelease tag does not match configured version series: {tag!r}")
     elif version == LEGACY_STABLE_RC_TAG:
         pass
-    elif version == STABLE_RC_RELEASE_TAG:
+    elif version in STABLE_RC_RELEASE_TAGS:
         if version != configured:
             raise ValueError(f"stable release tag does not match configured version: {tag!r}")
     elif is_rc or version != configured:

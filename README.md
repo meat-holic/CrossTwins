@@ -4,9 +4,9 @@
 
 CrossTwins is a Korean-focused CrossPoint Reader firmware fork for supported e-readers. It keeps the reader open and hackable while restoring the CrossTwins logo, OTA update path, and release assets for this project.
 
-## CrossTwins 2.1.0 RC2-rev.1
+## CrossTwins 2.1.0 RC2-rev.2
 
-CrossTwins 2.1.0 RC2-rev.1 integrates the selected CrossPoint Reader 2.1.0 RC2 updates through `dd86a5ec` and keeps the Korean-first workflow developed for this fork. CrossTwins features include:
+CrossTwins 2.1.0 RC2-rev.2 integrates the selected CrossPoint Reader 2.1.0 RC2 updates through `dd86a5ec` and keeps the Korean-first workflow developed for this fork. CrossTwins features include:
 
 - English and Korean UI, Pretendard UI font, CJK text handling, and user fonts loaded from the SD card.
 - EPUB paragraph indentation, wrapped long titles, natural sorting of numbered filenames, and next-book navigation.
@@ -65,7 +65,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
   - OPDS browser with saved servers (up to 8), search, pagination, and direct download; hold Back for one second and release in a catalog to return to the main menu
   - OTA update checks and installs from GitHub releases
 
-- **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff, Gallaemok DOS, Minimal), sleep screen modes including transparent overlays, front/side button remapping, status bar controls including the Memory Monitor's free heap/largest-block diagnostics, power-button behavior, refresh cadence, and more. Minimal places recent-book details above a text menu, supports left/center/right menu alignment, and can display an optional SD-card BMP behind the center content.
+- **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff, Gallaemok DOS, Minimal), sleep screen modes including transparent overlays, front/side button remapping, status bar controls including the Memory Monitor's free heap/largest-block diagnostics, power-button behavior, refresh cadence, and more. Minimal places recent-book details above a text menu, supports left/center/right menu alignment, and can display an optional SD-card BMP or PNG behind the center content; in B/W mode, grayscale images use 1-bit Atkinson dithering, while existing 1-bit BMPs are drawn as-is. PNG transparency is composited against white.
 
 - **Localization**: English and Korean interface, with CJK fallback, RTL and Indic shaping for books using compatible fonts.
 

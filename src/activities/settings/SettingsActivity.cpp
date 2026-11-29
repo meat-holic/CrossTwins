@@ -3,6 +3,8 @@
 #include <Bitmap.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
+#include <Epub/converters/PngToFramebufferConverter.h>
+#include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
@@ -626,6 +628,14 @@ void SettingsActivity::toggleSelectedSetting() {
             const auto* selected = std::get_if<FilePathResult>(&result.data);
             if (!selected || selected->path.size() >= sizeof(SETTINGS.minimalHomeBackgroundPath)) {
               LOG_ERR("SETTINGS", "%s", tr(STR_BACKGROUND_IMAGE_PATH_TOO_LONG));
+            } else if (FsHelpers::hasPngExtension(selected->path)) {
+              ImageDimensions dimensions{};
+              if (!PngToFramebufferConverter::getDimensionsStatic(selected->path, dimensions)) {
+                LOG_ERR("SETTINGS", "Cannot validate selected Minimal background PNG");
+              } else {
+                std::memcpy(SETTINGS.minimalHomeBackgroundPath, selected->path.c_str(), selected->path.size() + 1);
+                SETTINGS.saveToFile();
+              }
             } else {
               HalFile file;
               if (!Storage.openFileForRead("MINIMAL", selected->path, file) || !file) {
