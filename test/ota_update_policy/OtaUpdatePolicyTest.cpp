@@ -28,6 +28,8 @@ TEST(ReleaseVersion, HandlesVPrefixAndRejectsEqualOrOlderVersions) {
   EXPECT_FALSE(release_version::isNewer("v2.0.0-rc2.rev.2", "2.0.0-rc2.rev.2"));
   EXPECT_FALSE(release_version::isNewer("2.0.0-rc2.rev.1", "2.0.0-rc2.rev.2"));
   EXPECT_FALSE(release_version::isNewer("2.0.0-rc1.rev.9", "2.0.0-rc2"));
+  EXPECT_TRUE(release_version::isNewer("2.1.0-rc2.rev.1", "2.1.0-rc1"));
+  EXPECT_FALSE(release_version::isNewer("2.1.0-rc2.rev.1", "2.1.0-rc2.rev.1"));
 }
 
 TEST(ReleaseVersion, ComparesMajorMinorPatchAndRcNumbers) {

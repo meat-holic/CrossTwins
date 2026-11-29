@@ -1,7 +1,7 @@
 # Reading assistance
 
 CrossTwins groups Reading Guidelines and Line Tracking with the existing Focus
-Reading controls in a separate Assist tab under Reader > Text Settings. All
+Reading controls in a separate Access tab under Reader > Text Settings. All
 three are off by default. The experimental reading-assistance heading and
 underline remain above the group. Child options appear only while the
 corresponding feature is enabled. Hiding an option does not reset its stored
@@ -342,7 +342,7 @@ check TXT on hardware.
 
 ## Maximize Text Lines
 
-The Experimental Reading Assistance group includes **Maximize Text Lines**
+The Layout Assistance group includes **Maximize Text Lines**
 (Korean: **본문 행 채우기**). The checkbox defaults to off. Its persisted
 `widowOrphanControlEnabled` field remains enabled by default, so existing
 settings JSON without the field keeps the previous pagination policy. The

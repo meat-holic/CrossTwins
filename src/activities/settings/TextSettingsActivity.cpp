@@ -23,7 +23,7 @@
 namespace fui = freeink::ui;
 
 namespace {
-// Tab labels for Font | Size | Layout | Style | Reading assistance.
+// Tab labels for Font | Size | Layout | Style | Access.
 constexpr StrId BIONIC_IDS[] = {StrId::STR_BIONIC_0,  StrId::STR_BIONIC_20, StrId::STR_BIONIC_40,
                                 StrId::STR_BIONIC_60, StrId::STR_BIONIC_80, StrId::STR_BIONIC_100};
 constexpr StrId TAB_NAME_IDS[] = {StrId::STR_FONT, StrId::STR_SIZE, StrId::STR_LAYOUT, StrId::STR_STYLE,
@@ -187,6 +187,7 @@ void TextSettingsActivity::rebuildRowItems() {
           item.label = rowIndentStorage_.data() + offset;
         }
         if (i == 0) item.sectionHeading = I18N.get(StrId::STR_READING_ASSISTANCE);
+        if (row == AssistanceRow::WidowOrphanControl) item.sectionHeading = I18N.get(StrId::STR_LAYOUT_ASSISTANCE);
         break;
       }
       case Tab::Count:

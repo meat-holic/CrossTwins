@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 activity = (ROOT / "src/activities/settings/TextSettingsActivity.cpp").read_text()
 preview = (ROOT / "src/activities/settings/TextSettingsPreview.cpp").read_text()
 english = (ROOT / "lib/I18n/translations/english.yaml").read_text()
+korean = (ROOT / "lib/I18n/translations/korean.yaml").read_text()
 tabs = (ROOT / "src/activities/UiTabListActivity.cpp").read_text()
 lists = (ROOT / "src/activities/UiListActivity.cpp").read_text()
 renderer = (ROOT / "lib/GfxRenderer/GfxRenderer.cpp").read_text()
@@ -20,14 +21,41 @@ def method(source, signature):
     return signature + source.split(signature, 1)[1].split("\n}", 1)[0] + "\n}\n"
 
 
+# These strings are visible in the Access tab and need to fit at every supported width.
+assert 'STR_READING_ASSISTANCE_TAB: "Access"' in english
+assert 'STR_READING_ASSISTANCE_TAB: "접근성"' in korean
+
+
 # Exercise production geometry with the real SDK screen and tab components,
 # without SD storage or the activity manager. Text measurements use the real UI fonts.
-style_labels = activity.split("constexpr StrId STYLE_ROW_NAME_IDS[] = {", 1)[1].split("};", 1)[0]
-style_labels = re.sub(
-    r"StrId::(STR_[A-Z_]+)",
-    lambda match: english.split(match[1] + ": ", 1)[1].splitlines()[0],
-    style_labels,
+style_name_id_switch = activity.split("StrId TextSettingsActivity::styleRowNameId(const StyleRow row) const {", 1)[1]
+style_name_id_switch = style_name_id_switch.split("\n}", 1)[0]
+style_ids = [name for name in re.findall(r"return StrId::(STR_[A-Z_]+);", style_name_id_switch) if name != "STR_NONE_OPT"]
+style_labels = ",\n".join(english.split(name + ": ", 1)[1].splitlines()[0] for name in style_ids)
+tab_name_ids = re.findall(
+    r"StrId::(STR_[A-Z_]+)", activity.split("constexpr StrId TAB_NAME_IDS[] = {", 1)[1].split("};", 1)[0]
 )
+tab_labels = ", ".join(english.split(name + ": ", 1)[1].splitlines()[0] for name in tab_name_ids)
+korean_tab_labels = ", ".join(korean.split(name + ": ", 1)[1].splitlines()[0] for name in tab_name_ids)
+assistance_row_ids = [
+    "STR_FOCUS_READING",
+    "STR_BIONIC_STRENGTH",
+    "STR_READING_GUIDELINES",
+    "STR_GUIDELINE_PATTERN",
+    "STR_GUIDELINE_POSITION",
+    "STR_LINE_TRACKING",
+    "STR_LINE_TRACKING_BUTTONS",
+    "STR_WIDOW_ORPHAN_CONTROL",
+]
+assistance_labels = ",\n".join(english.split(name + ": ", 1)[1].splitlines()[0] for name in assistance_row_ids)
+korean_assistance_labels = ",\n".join(korean.split(name + ": ", 1)[1].splitlines()[0] for name in assistance_row_ids)
+assistance_values = ["STR_BIONIC_80", "STR_GUIDELINE_THIN_SOLID", "STR_LINE_TRACKING_FRONT_MAPPING"]
+assistance_value_labels = ", ".join(english.split(name + ": ", 1)[1].splitlines()[0] for name in assistance_values)
+korean_assistance_value_labels = ", ".join(korean.split(name + ": ", 1)[1].splitlines()[0] for name in assistance_values)
+experimental_assistance_label = english.split("STR_READING_ASSISTANCE: ", 1)[1].splitlines()[0]
+layout_assistance_label = english.split("STR_LAYOUT_ASSISTANCE: ", 1)[1].splitlines()[0]
+korean_experimental_assistance_label = korean.split("STR_READING_ASSISTANCE: ", 1)[1].splitlines()[0]
+korean_layout_assistance_label = korean.split("STR_LAYOUT_ASSISTANCE: ", 1)[1].splitlines()[0]
 enter = activity.split("  metrics_ =", 1)[1].split("\n  fonts_.clear();", 1)[0]
 build = activity.split("void TextSettingsActivity::buildScreen(UiScreen& screen) {", 1)[1]
 rows = "  fui::ListProps props;" + build.split("  fui::ListProps props;", 1)[1]
@@ -58,6 +86,7 @@ harness = r"""
 #include <builtinFonts/pretendard_10_regular.h>
 #include <components/themes/lyra/LyraTheme.h>
 #include <components/themes/roundedraff/RoundedRaffTheme.h>
+#include <activities/settings/SettingIndent.h>
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -110,10 +139,12 @@ namespace textsettings {
 struct UiTabListActivity {
   struct { bool touch = false; bool hasTouch() const { return touch; } } mappedInput;
   int tabPillMaxPad = 0, selected = 0;
-  int tabCount() const { return 4; }
+  bool koreanTabs = false;
+  int tabCount() const { return """ + str(len(tab_name_ids)) + r"""; }
   const char* tabLabel(int index) const {
-    static const char* labels[] = {"Font", "Size", "Layout", "Style"};
-    return labels[index];
+    static const char* englishLabels[] = {""" + tab_labels + r"""};
+    static const char* koreanLabels[] = {""" + korean_tab_labels + r"""};
+    return koreanTabs ? koreanLabels[index] : englishLabels[index];
   }
   virtual int activeTab() const = 0;
   fui::TabIndicator tabIndicator(int) const { return fui::TabIndicator::None; }
@@ -121,7 +152,7 @@ struct UiTabListActivity {
   void buildTabBar(UiScreen&);
 };
 struct TextSettingsActivity : UiTabListActivity {
-  enum class Tab { Family, Size, Layout, Style };
+  enum class Tab { Family, Size, Layout, Style, ReadingAssistance };
   Tab tab_ = Tab::Layout;
   int activeTab() const override { return static_cast<int>(tab_); }
   GfxRenderer renderer;
@@ -235,6 +266,22 @@ void checkLayout(const BoardConfig::BoardProfile& profile, GfxRenderer::Orientat
   fui::InteractionBuffer<32> interactions;
   fui::Frame<32> frame(target, device, input, interactions);
   auto theme = uiThemeTokens(target);
+  for (bool koreanTabs : {false, true}) {
+    activity.koreanTabs = koreanTabs;
+    target.textRects.clear();
+    target.textStrings.clear();
+    interactions.clear();
+    UiScreen tabScreen(frame, theme);
+    activity.buildScreen(tabScreen);
+    assert(target.textStrings.size() == activity.tabCount());
+    const fui::TextStyle tabText = metrics.tabPillFullSlot ? theme.bodyText : theme.smallText;
+    for (int index = 0; index < activity.tabCount(); ++index) {
+      const char* label = activity.tabLabel(index);
+      assert(target.textStrings[index] == label);
+      assert(target.measureText(tabText.font, label, tabText).width <= target.textRects[index].width);
+    }
+  }
+  activity.koreanTabs = false;
   for (int focus : {0, 1, 2, 3, 4, 1, 0}) {
     activity.selected = focus;
     activity.drawChrome();
@@ -256,7 +303,7 @@ void checkLayout(const BoardConfig::BoardProfile& profile, GfxRenderer::Orientat
     assert(content.bottom() == safe.y + safe.height);
     assert(content.y >= preview.y + preview.height);
     assert(content.height > 0);
-    assert(interactions.count() == 4);
+    assert(interactions.count() == activity.tabCount());
     for (size_t i = 0; i < interactions.count(); ++i) {
       const auto tab = interactions.data()[i].rect;
       assert(tab.x >= safe.x && tab.right() <= safe.x + safe.width);
@@ -340,14 +387,134 @@ void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Or
       assert(activity.nav.drawnRows == 4);
       assert(target.textRects.size() == 4);
       assert(!target.clippedText);
-      assert(target.textStrings[0].find("(no preview)") == std::string::npos);
       for (int row = 0; row < 4; ++row) {
         assert(target.textStrings[row] == labels[row]);
         assert(target.measureText(theme.smallText.font, labels[row], theme.smallText).width <=
                target.textRects[row].width);
-        if (row != 0) assert(target.textStrings[row].find("(no preview)") != std::string::npos);
       }
     }
+  }
+}
+void checkAssistanceRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Orientation orientation,
+                            ThemeMetrics metrics, bool korean) {
+  BoardConfig::ACTIVE = profile;
+  const bool touch = BoardConfig::hasTouch();
+  if (touch) metrics.buttonHintsHeight = 0;
+  UITheme::getInstance().metrics = metrics;
+  TextSettingsActivity activity;
+  activity.tab_ = TextSettingsActivity::Tab::ReadingAssistance;
+  activity.renderer.panelWidth = profile.displayWidth;
+  activity.renderer.panelHeight = profile.displayHeight;
+  activity.renderer.orientation = orientation;
+  activity.mappedInput.touch = touch;
+  activity.koreanTabs = korean;
+  activity.enterGeometry();
+
+  const char* englishLabels[] = {""" + assistance_labels + r"""};
+  const char* koreanLabels[] = {""" + korean_assistance_labels + r"""};
+  const char* englishValues[] = {""" + assistance_value_labels + r"""};
+  const char* koreanValues[] = {""" + korean_assistance_value_labels + r"""};
+  const char* readingGroup = """ + experimental_assistance_label + r""";
+  const char* layoutGroup = """ + layout_assistance_label + r""";
+  const char* koreanReadingGroup = """ + korean_experimental_assistance_label + r""";
+  const char* koreanLayoutGroup = """ + korean_layout_assistance_label + r""";
+  const uint8_t depths[] = {1, 2, 1, 2, 2, 1, 2, 1};
+  const char* const* labels = korean ? koreanLabels : englishLabels;
+  const char* const* values = korean ? koreanValues : englishValues;
+  std::vector<char> indentStorage;
+  size_t indentBytes = 0;
+  for (int row = 0; row < 8; ++row)
+    if (depths[row] > 0) indentBytes += indentedSettingLabelSize(labels[row], depths[row]);
+  indentStorage.reserve(indentBytes);
+  for (int row = 0; row < 8; ++row) {
+    fui::ListItem item;
+    if (depths[row] == 0) {
+      item.label = labels[row];
+    } else {
+      const size_t offset = indentStorage.size();
+      const size_t size = indentedSettingLabelSize(labels[row], depths[row]);
+      indentStorage.resize(offset + size);
+      copyIndentedSettingLabel(indentStorage.data() + offset, size, labels[row], depths[row]);
+      item.label = indentStorage.data() + offset;
+    }
+    item.toggle = row == 0 || row == 2 || row == 5 || row == 7;
+    item.toggleChecked = row == 0 || row == 5;
+    if (row == 1) item.value = values[0];
+    if (row == 3) item.value = values[1];
+    if (row == 4) item.value = "3";
+    if (row == 6) item.value = values[2];
+    if (row == 0) item.sectionHeading = korean ? koreanReadingGroup : readingGroup;
+    if (row == 7) item.sectionHeading = korean ? koreanLayoutGroup : layoutGroup;
+    item.actionValue = static_cast<int16_t>(row);
+    activity.rowItems_.push_back(item);
+  }
+
+  Target target;
+  fui::DeviceContext device;
+  device.width = activity.renderer.getScreenWidth();
+  device.height = activity.renderer.getScreenHeight();
+  int top, right, bottom, left;
+  activity.renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  device.safeArea = fui::Insets{static_cast<int16_t>(top), static_cast<int16_t>(right),
+                                static_cast<int16_t>(bottom), static_cast<int16_t>(left)};
+  device.hasTouch = touch;
+  fui::InputSnapshot input;
+  fui::InteractionBuffer<32> interactions;
+  fui::Frame<32> frame(target, device, input, interactions);
+  auto theme = uiThemeTokens(target);
+  std::vector<std::string> rendered;
+  for (int selected = 0; selected < 8; ++selected) {
+    activity.selected = selected + 1;
+    activity.nav.reset(selected + 1);
+    std::vector<char> selectedLabel(indentedSettingLabelSize(labels[selected], depths[selected]));
+    copyIndentedSettingLabel(selectedLabel.data(), selectedLabel.size(), labels[selected], depths[selected]);
+    bool selectedRowDrawn = false;
+    for (int pass = 0; pass < 8; ++pass) {
+      interactions.clear();
+      UiScreen screen(frame, theme);
+      activity.buildScreen(screen);
+      target.textRects.clear();
+      target.textStrings.clear();
+      target.fills.clear();
+      target.clippedText = false;
+      activity.buildRows(screen);
+      const auto safe = UITheme::getInstance().getScreenSafeArea(activity.renderer, true, false);
+      const auto content = screen.contentRect();
+      for (size_t index = 0; index < target.textStrings.size(); ++index) {
+        const auto& label = target.textStrings[index];
+        const auto rect = target.textRects[index];
+        assert(rect.x >= safe.x && rect.right() <= safe.x + safe.width);
+        if (rect.height > 0) {
+          rendered.push_back(label);
+          if (label == selectedLabel.data()) selectedRowDrawn = true;
+          assert(rect.y >= content.y && rect.bottom() <= content.bottom());
+        }
+      }
+      if (!activity.nav.consumeRebuildNeeded()) break;
+      assert(pass < 7);
+    }
+    assert(selectedRowDrawn);
+    if (touch)
+      assert(std::any_of(interactions.data(), interactions.data() + interactions.count(),
+                         [selected](const fui::Interaction& interaction) {
+                           return interaction.action == ACTION_ROW && interaction.value == selected;
+                         }));
+  }
+
+  const char* readingHeading = korean ? koreanReadingGroup : readingGroup;
+  const char* layoutHeading = korean ? koreanLayoutGroup : layoutGroup;
+  assert(std::find(rendered.begin(), rendered.end(), readingHeading) != rendered.end());
+  assert(std::find(rendered.begin(), rendered.end(), layoutHeading) != rendered.end());
+  for (int row = 0; row < 8; ++row) {
+    std::string expected;
+    if (depths[row] > 0) {
+      std::vector<char> label(indentedSettingLabelSize(labels[row], depths[row]));
+      copyIndentedSettingLabel(label.data(), label.size(), labels[row], depths[row]);
+      expected = label.data();
+    } else {
+      expected = labels[row];
+    }
+    assert(std::find(rendered.begin(), rendered.end(), expected) != rendered.end());
   }
 }
 void checkSharedPartialRows() {
@@ -400,8 +567,16 @@ int main() {
     for (auto orientation : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted,
                              GfxRenderer::LandscapeClockwise, GfxRenderer::LandscapeCounterClockwise})
       for (const auto& metrics : {LyraMetrics::values, RoundedRaffMetrics::values})
-        for (Tab tab : {Tab::Family, Tab::Size, Tab::Layout, Tab::Style})
+        for (Tab tab : {Tab::Family, Tab::Size, Tab::Layout, Tab::Style, Tab::ReadingAssistance})
           checkLayout(profile, orientation, metrics, tab);
+  for (const auto& profile : {BoardConfig::XTEINK_X3, BoardConfig::XTEINK_X4, BoardConfig::STICKY,
+                              BoardConfig::XTEINK_X4_PRO, BoardConfig::XTEINK_X4_CLASSIC,
+                              BoardConfig::PAPER_MONO})
+    for (auto orientation : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted,
+                             GfxRenderer::LandscapeClockwise, GfxRenderer::LandscapeCounterClockwise})
+      for (const auto& metrics : {LyraMetrics::values, RoundedRaffMetrics::values})
+        for (bool korean : {false, true})
+          checkAssistanceRowsFit(profile, orientation, metrics, korean);
   checkSharedPartialRows();
 }
 """

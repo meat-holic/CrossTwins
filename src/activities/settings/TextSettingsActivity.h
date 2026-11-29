@@ -13,7 +13,7 @@
 #include "components/themes/BaseTheme.h"
 
 // Reader text settings with a shared live preview pane: tab bar
-// (Font | Size | Layout | Style | Assist) is position 0 of the Up/Down nav ring, same
+// (Font | Size | Layout | Style | Access) is position 0 of the Up/Down nav ring, same
 // idiom as SettingsActivity. Family/Size rows apply on Confirm; Layout/Style
 // rows toggle or open an OptionPopup picker. (Tab::Family/Style are the enum
 // names for the Font/Style tabs.)
