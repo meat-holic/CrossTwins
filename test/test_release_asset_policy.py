@@ -23,6 +23,7 @@ class ReleaseAssetPolicyTests(unittest.TestCase):
             "2.0.0-rev.1",
             "2.1.0-rc2.rev.1",
             "2.1.0-rc2.rev.2",
+            "2.1.0-rc2.rev.3",
         ):
             with self.subTest(version=version):
                 expected = [f"crosstwins-{version}-{device}.bin" for device in devices]
@@ -49,11 +50,15 @@ class ReleaseAssetPolicyTests(unittest.TestCase):
         self.assertEqual(
             release_assets.validate_release_tag("v2.1.0-rc2.rev.2", "2.1.0-rc2.rev.2", False), "2.1.0-rc2.rev.2"
         )
+        self.assertEqual(
+            release_assets.validate_release_tag("v2.1.0-rc2.rev.3", "2.1.0-rc2.rev.3", False), "2.1.0-rc2.rev.3"
+        )
         self.assertEqual(release_assets.validate_release_tag("v2.1.0-rc1", "2.1.0-rc1", True), "2.1.0-rc1")
         invalid_pairs = (
             ("2.1.0-rc1", "2.1.0-rc1", False),
             ("2.1.0-rc2.rev.1", "2.1.0-rc2.rev.1", True),
             ("2.1.0-rc2.rev.2", "2.1.0-rc2.rev.2", True),
+            ("2.1.0-rc2.rev.3", "2.1.0-rc2.rev.3", True),
             ("2.1.0-rc2.rev.2", "2.1.0-rc2.rev.1", False),
             ("2.1.0-rc2.rev.1", "2.1.0-rc1", False),
             ("2.0.0-rev.1", "2.0.0", False),
@@ -133,9 +138,9 @@ class ReleaseAssetPolicyTests(unittest.TestCase):
             config = platformio.split(f"[env:{environment}]\n", 1)[1].split("\n[", 1)[0]
             self.assertIn("${sysenv.CROSSPOINT_RELEASE_VERSION}", config)
         configured_version = next(line for line in platformio.splitlines() if line.startswith("version = ")).split("=", 1)[1].strip()
-        self.assertEqual(configured_version, "2.1.0-rc2.rev.2")
+        self.assertEqual(configured_version, "2.1.0-rc2.rev.3")
         self.assertEqual(
-            release_assets.validate_release_tag("v2.1.0-rc2.rev.2", configured_version, False), configured_version
+            release_assets.validate_release_tag("v2.1.0-rc2.rev.3", configured_version, False), configured_version
         )
         header = (ROOT / "src" / "network" / "ReleaseAssetPolicy.h").read_text(encoding="utf-8")
         self.assertIn(f'PREFIX = "{policy["prefix"]}"', header)

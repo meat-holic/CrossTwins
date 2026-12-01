@@ -4,9 +4,9 @@
 
 CrossTwins is a Korean-focused CrossPoint Reader firmware fork for supported e-readers. It keeps the reader open and hackable while restoring the CrossTwins logo, OTA update path, and release assets for this project.
 
-## CrossTwins 2.1.0 RC2-rev.2
+## CrossTwins 2.1.0 RC2-rev.3
 
-CrossTwins 2.1.0 RC2-rev.2 integrates the selected CrossPoint Reader 2.1.0 RC2 updates through `dd86a5ec` and keeps the Korean-first workflow developed for this fork. CrossTwins features include:
+CrossTwins 2.1.0 RC2-rev.3 integrates the selected CrossPoint Reader 2.1.0 RC2 updates through `dd86a5ec` and keeps the Korean-first workflow developed for this fork. CrossTwins features include:
 
 - English and Korean UI, Pretendard UI font, CJK text handling, and user fonts loaded from the SD card.
 - EPUB paragraph indentation, wrapped long titles, natural sorting of numbered filenames, and next-book navigation.

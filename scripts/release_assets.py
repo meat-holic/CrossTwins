@@ -19,7 +19,7 @@ VERSION_RE = re.compile(
 MAX_COMPONENT = (1 << 32) - 1
 DEVICES = tuple(dict.fromkeys(entry["device"] for entry in POLICY["boards"]))
 LEGACY_STABLE_RC_TAG = "2.0.0-rc2.rev.2"
-STABLE_RC_RELEASE_TAGS = {"2.1.0-rc2.rev.1", "2.1.0-rc2.rev.2"}
+STABLE_RC_RELEASE_TAGS = {"2.1.0-rc2.rev.1", "2.1.0-rc2.rev.2", "2.1.0-rc2.rev.3"}
 
 
 def normalize_tag(tag: str) -> str:
