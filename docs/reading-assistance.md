@@ -315,30 +315,30 @@ parser's line-box layout, changing the render origin leaves every `PageLine`
 coordinate unchanged, and guidelines and Line Tracking still include the first
 ordinary body row inside the physical viewport. A mixed-font page returns an
 unknown boundary without invoking the font loader, regardless of variant cache
-state. The clipping
-selection source regression checks page-specific offsets, render-lock scopes,
-the link-origin snapshot, and the EPUB-only guard.
+state. Clipping-selection checks cover page-specific offsets, render-lock
+scopes, the link-origin snapshot, and the shared EPUB/TXT/Markdown reader path.
 
-The targeted vertical-balance and clipping tests passed 7/7. The full host CTest
-suite passed 1,259/1,259 using the existing LLVM MinGW toolchain; the existing
-`zlib1.dll` was placed beside the ignored host test executable so CTest's
-isolated PATH could load it. `pio check -e default` passed with cppcheck, and
-`pio run -e default` built the shared X3/X4 ESP32-C3 image. `clang-format-fix`
-and `git diff --check` passed. The FreeInk SDK gitlink is unchanged; SDK tests
-were not run.
+The full Host CTest suite passed 1,277/1,277 with the Clang host toolchain.
+`pio check -e default` passed with cppcheck, and `pio run -e default` built the
+shared X3/X4 ESP32-C3 image. The pinned SecureNet host tests for resumable fetch,
+bulk requests, and bounded HTTP headers also passed. `clang-format-fix` and
+`git diff --check` passed. The FreeInk SDK gitlink remains at `de19f154`; no SDK
+source was changed.
 
-Compared with the preceding reading-assistance PoC, link-time RAM use is
-unchanged at 68,608 B. Link-time flash use is 5,282,625 B, up 1,350 B from
-5,281,275 B; `firmware.bin` is 5,297,152 B, up 1,328 B from 5,295,824 B. These
-are build totals, not runtime Free Heap or largest-block measurements.
+Compared with the RC2-rev.2 base build in the same `default` profile, static
+DRAM use remains 137,849 B and the PlatformIO RAM figure remains 68,608 B.
+PlatformIO application flash use is 5,286,205 B versus 5,286,149 B (+56 B);
+the generated `firmware.bin` is 5,300,736 B versus 5,300,672 B (+64 B). These
+are link/build totals, not runtime Free Heap or largest-block measurements.
 
-X3/X4 device revalidation for this balance change is still pending. Verify all
-four orientations, 13 to 16 pt and supported line spacings, 5/10/20 px margins,
-status-bar variants, short and final pages, chapter boundaries, images, ruby,
-mixed fonts, links, footnotes, clipping selection, and the first-row
-reading-assistance overlays. Measure Free Heap/largest block, refresh delay,
-and ghosting on-device. The shared reader applies this vertical balance to
-EPUB, TXT, and Markdown. TXT/Markdown device validation remains pending.
+X3/X4 device revalidation for these layout changes is still pending. Verify all
+four orientations, Paragraph Width levels 5 through 40, 13 to 16 pt and
+supported line spacings, status-bar variants, short and final pages, chapter
+boundaries, images, ruby, mixed fonts, links, footnotes, clipping selection,
+and the first-row reading-assistance overlays. Measure Free Heap/largest block,
+refresh delay, and ghosting on-device. The shared reader applies vertical
+balance and the saved Widow/Orphan policy to EPUB, TXT, and Markdown; TXT and
+Markdown device validation remains pending.
 
 ## Maximize Text Lines
 
