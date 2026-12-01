@@ -1,4 +1,4 @@
-"""Static contract checks for the persisted EPUB widow/orphan setting."""
+"""Static contract checks for the persisted cross-format widow/orphan setting."""
 
 from pathlib import Path
 import unittest
@@ -51,14 +51,17 @@ class WidowOrphanSettingTest(unittest.TestCase):
         self.assertIn('doc["value"] = webToggleValue(s, static_cast<int>(SETTINGS.*(s.valuePtr)))', web_server)
         self.assertIn("webToggleValue(s, doc[s.key].as<int>() ? 1 : 0)", web_server)
 
-    def test_reader_uses_the_format_resolved_spec_for_cache_builds_and_anchors(self):
+    def test_reader_uses_the_saved_policy_for_all_section_formats(self):
         reader = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text(encoding="utf-8")
+        settings = (ROOT / "src/CrossPointSettings.cpp").read_text(encoding="utf-8")
 
-        self.assertIn("Txt::isTxtOrMd(epub->getPath())", reader)
+        self.assertIn("spec.widowOrphanControlEnabled = widowOrphanControlEnabled != 0;", settings)
         self.assertIn(
-            "resolveWidowOrphanControlForFormat(isEpub, spec.widowOrphanControlEnabled)",
+            "return SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);",
             reader,
         )
+        self.assertNotIn("resolveWidowOrphanControlForFormat", reader)
+        self.assertNotIn("hasEpubExtension(bookPath)", reader)
         self.assertEqual(reader.count("SETTINGS.readerRenderSpec("), 1)
         self.assertGreaterEqual(reader.count("renderSpecForCurrentBook("), 6)
 

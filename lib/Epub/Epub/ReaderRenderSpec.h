@@ -33,10 +33,6 @@ struct ReaderRenderSpec {
   bool widowOrphanControlEnabled = true;
 };
 
-constexpr bool resolveWidowOrphanControlForFormat(const bool isEpub, const bool settingEnabled) {
-  return !isEpub || settingEnabled;
-}
-
 constexpr bool readerRenderSpecsMatch(const ReaderRenderSpec& left, const ReaderRenderSpec& right) {
   return left.fontId == right.fontId && left.lineCompression == right.lineCompression &&
          left.extraParagraphSpacing == right.extraParagraphSpacing &&

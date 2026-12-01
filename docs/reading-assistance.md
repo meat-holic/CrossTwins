@@ -237,9 +237,9 @@ link list and content origin under the render lock as one page snapshot.
 
 TXT and Markdown are routed through `EpubReaderActivity`, `Txt::streamTxtToHtml`,
 `ChapterHtmlSlimParser`, and the same `Page` model. The common page-bound helper
-does not alter those parsers, and the runtime origin shift is enabled only for
-`.epub` paths. TXT/Markdown keep their existing origin and receive no separate
-balancing logic in this PoC.
+does not alter those parsers. EPUB, TXT, and Markdown use the same standard
+vertical-balance origin shift and content-bottom safety bound through the shared
+page pipeline; no format-specific balancing algorithm is added.
 
 ## Reading-assistance baseline verification
 
@@ -337,8 +337,8 @@ four orientations, 13 to 16 pt and supported line spacings, 5/10/20 px margins,
 status-bar variants, short and final pages, chapter boundaries, images, ruby,
 mixed fonts, links, footnotes, clipping selection, and the first-row
 reading-assistance overlays. Measure Free Heap/largest block, refresh delay,
-and ghosting on-device. TXT and Markdown keep the base origin; the user will
-check TXT on hardware.
+and ghosting on-device. The shared reader applies this vertical balance to
+EPUB, TXT, and Markdown. TXT/Markdown device validation remains pending.
 
 ## Maximize Text Lines
 
@@ -349,17 +349,16 @@ settings JSON without the field keeps the previous pagination policy. The
 on-device and web settings both display the inverse of the persisted field and
 map edits back to that field.
 
-When the checkbox is on, the EPUB reader disables only the general paragraph
-first-line and last-line carry rules. The existing physical viewport fit test
-still moves a line that does not fit to the next page. Heading `keepWithNext`,
-image and table placement, forced breaks, CSS layout, and vertical balance
-remain active. When the checkbox is off, Widow/Orphan control stays enabled.
-TXT pagination is unchanged.
+When the checkbox is on, the shared EPUB/TXT/Markdown reader disables only the
+general paragraph first-line and last-line carry rules. The existing physical
+viewport-fit test still moves a line that does not fit to the next page. Heading
+`keepWithNext`, image and table placement, forced breaks, CSS layout, and vertical
+balance remain active. When the checkbox is off, Widow/Orphan control stays
+enabled.
+TXT/Markdown line-break conversion and blank-line handling remain unchanged.
 
-The reader resolves the effective policy from the current file format before
-cache validation, pagination, deferred partial builds, and clipping-anchor
-signature checks. TXT and Markdown always use the existing enabled policy;
-their page layout and cache identity do not depend on this setting.
+The saved policy is used for cache validation, pagination, deferred partial
+builds, and clipping-anchor signature checks for all three formats.
 
 The approved v80 cache contract stores the existing `widowOrphanControlEnabled`
 policy byte in the Section header and uses partial marker `0xCA`. A v79

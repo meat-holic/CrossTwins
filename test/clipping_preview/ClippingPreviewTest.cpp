@@ -337,12 +337,6 @@ TEST(ClippingHighlight, WidowOrphanPolicyPreservesEnabledSignatureAndSeparatesDi
   EXPECT_TRUE(readerRenderSpecsMatch(ReaderRenderSpec{}, spec));
 }
 
-TEST(WidowOrphanPolicy, UserSettingOnlyAppliesToEpubPagination) {
-  EXPECT_TRUE(resolveWidowOrphanControlForFormat(false, false));
-  EXPECT_FALSE(resolveWidowOrphanControlForFormat(true, false));
-  EXPECT_TRUE(resolveWidowOrphanControlForFormat(true, true));
-}
-
 TEST(SectionCacheFormat, AdvancesOnlyTheSectionCacheContract) {
   EXPECT_EQ(section_cache_format::SECTION_FILE_VERSION, 80);
   EXPECT_EQ(section_cache_format::SECTION_FILE_PARTIAL_VERSION, 0xCA);

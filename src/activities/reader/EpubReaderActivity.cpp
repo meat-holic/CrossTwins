@@ -16,7 +16,6 @@
 #include <Memory.h>
 #include <StatusBarMemoryTitle.h>
 #include <TrustedTime.h>
-#include <Txt.h>
 #include <WiFi.h>
 #include <esp_system.h>
 
@@ -1863,10 +1862,7 @@ void EpubReaderActivity::onReturnFromEndOfBook() {
 // failed.
 ReaderRenderSpec EpubReaderActivity::renderSpecForCurrentBook(const uint16_t viewportWidth,
                                                               const uint16_t viewportHeight) const {
-  ReaderRenderSpec spec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
-  const bool isEpub = epub && !Txt::isTxtOrMd(epub->getPath());
-  spec.widowOrphanControlEnabled = resolveWidowOrphanControlForFormat(isEpub, spec.widowOrphanControlEnabled);
-  return spec;
+  return SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
 }
 
 bool EpubReaderActivity::backgroundBuildWanted() const {

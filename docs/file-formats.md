@@ -108,8 +108,9 @@ The setting is stored in the normal settings JSON; missing fields load as
 enabled. Progress remains based on the existing visible-text/codepoint offset
 mapping.
 
-TXT and Markdown readers resolve the effective policy to enabled regardless
-of this EPUB-only setting, preserving their prior pagination and cache identity.
+TXT and Markdown use the same saved policy as EPUB. Their plain-text conversion,
+including LF-to-line-break and blank-line handling, is unchanged; page layout
+and cache identity follow the existing render-spec fields.
 
 ### Version 79 (CrossTwins)
 
