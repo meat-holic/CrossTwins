@@ -4,7 +4,6 @@
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
 #include <FontCacheManager.h>
-#include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
@@ -49,6 +48,7 @@
 #include "QrDisplayActivity.h"
 #include "ReaderActivity.h"
 #include "ReaderFontSizes.h"
+#include "ReaderLayout.h"
 #include "ReaderLineSpacing.h"
 #include "ReaderToolbarUi.h"
 #include "ReaderUtils.h"
@@ -82,13 +82,12 @@ constexpr float bookmarkProgressEpsilon = 0.0001f;
 constexpr int CLIP_SELECTION_PAGE_WINDOW = ClipSelectionActivity::PAGE_WINDOW;
 
 int verticalBalanceOffsetForPage(const Page& page, const GfxRenderer& renderer, const int fontId,
-                                 const int viewportHeight, const float lineCompression, const bool enabled) {
+                                 const int viewportHeight, const float lineCompression) {
   const int lineAdvance = renderer.getLineHeight(fontId, lineCompression);
   const int lineContentHeight = std::max(lineAdvance, renderer.getLineHeight(fontId));
   int contentBottom = -1;
-  if (enabled) page.conservativeContentBottom(renderer, fontId, lineCompression, contentBottom);
-  return calculateVerticalBalanceOffsets(viewportHeight, lineAdvance, lineContentHeight, contentBottom, enabled)
-      .applied;
+  page.conservativeContentBottom(renderer, fontId, lineCompression, contentBottom);
+  return calculateVerticalBalanceOffsets(viewportHeight, lineAdvance, lineContentHeight, contentBottom).applied;
 }
 
 // Word i's font: headings and CSS font-size runs can differ from the section font.
@@ -587,15 +586,14 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   ClipSelectionActivity::PageTopOffsets pageTopOffsets{};
   const int fontId = SETTINGS.getReaderFontId();
   const float lineCompression = SETTINGS.getReaderLineCompression();
-  const bool balancePage = FsHelpers::hasEpubExtension(bookPath);
   for (int pageOffset = 0; pageOffset < CLIP_SELECTION_PAGE_WINDOW && pageNumber + pageOffset < pageCount;
        ++pageOffset) {
     auto page = section->loadPage(pageNumber + pageOffset);
     if (!page) break;
-    if (balancePage) {
+    {
       RenderLock lock;
       pageTopOffsets[static_cast<size_t>(pageOffset)] =
-          verticalBalanceOffsetForPage(*page, renderer, fontId, buildViewportHeight, lineCompression, true);
+          verticalBalanceOffsetForPage(*page, renderer, fontId, buildViewportHeight, lineCompression);
     }
     if (pageOffset == 0 && initialX >= 0 && CLIPPINGS.hasClippings()) {
       RenderLock lock;
@@ -626,10 +624,11 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   const uint32_t layoutSignature =
       readerRenderSpecSignature(renderSpecForCurrentBook(buildViewportWidth, buildViewportHeight));
 
-  int marginTop, marginRight, marginBottom, marginLeft;
-  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
-  marginTop += SETTINGS.screenMargin;
-  marginLeft += SETTINGS.screenMargin;
+  readerLayout::OrientedInsets physicalInsets;
+  renderer.getOrientedViewableTRBL(&physicalInsets.top, &physicalInsets.right, &physicalInsets.bottom,
+                                   &physicalInsets.left);
+  const auto selectionViewport = readerLayout::calculateViewport(renderer.getScreenWidth(), renderer.getScreenHeight(),
+                                                                 physicalInsets, SETTINGS.screenMargin, 0);
 
   std::string chapterTitle;
   const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
@@ -637,8 +636,9 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   std::string bookTitle = epub->getTitle();
   std::string author = epub->getAuthor();
 
-  auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), marginLeft,
-                                                           marginTop, initialX, initialY, mode, pageTopOffsets);
+  auto activity =
+      makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), selectionViewport.left,
+                                               selectionViewport.top, initialX, initialY, mode, pageTopOffsets);
   if (activity && restoreSelection.valid) activity->setInitialSelection(restoreSelection);
   if (!activity) {
     LOG_ERR("CLIP", "Failed to allocate clipping selection activity");
@@ -673,17 +673,18 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         requestUpdate();
         return;
       }
-      int top, right, bottom, left;
-      renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-      top += SETTINGS.screenMargin;
-      left += SETTINGS.screenMargin;
+      readerLayout::OrientedInsets physicalInsets;
+      renderer.getOrientedViewableTRBL(&physicalInsets.top, &physicalInsets.right, &physicalInsets.bottom,
+                                       &physicalInsets.left);
+      const auto lookupViewport = readerLayout::calculateViewport(renderer.getScreenWidth(), renderer.getScreenHeight(),
+                                                                  physicalInsets, SETTINGS.screenMargin, 0);
       int pageTopOffset = 0;
-      if (FsHelpers::hasEpubExtension(bookPath)) {
+      {
         RenderLock lock;
         pageTopOffset = verticalBalanceOffsetForPage(*page, renderer, SETTINGS.getReaderFontId(), buildViewportHeight,
-                                                     SETTINGS.getReaderLineCompression(), true);
+                                                     SETTINGS.getReaderLineCompression());
       }
-      const int pageTop = top + pageTopOffset;
+      const int pageTop = lookupViewport.top + pageTopOffset;
       std::string chapter = chapterTitle;
       if (section && currentSpineIndex == spineIndex) {
         // TOC anchors are indexed by rendered page, not by the selected word's offset.
@@ -708,8 +709,8 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         vocabulary.series = vocabularyMetadata->series;
         vocabulary.seriesIndex = vocabularyMetadata->seriesIndex;
       }
-      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(renderer, mappedInput, std::move(page), left,
-                                                                    pageTop, clipping.text, std::move(vocabulary));
+      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(
+          renderer, mappedInput, std::move(page), lookupViewport.left, pageTop, clipping.text, std::move(vocabulary));
       if (!lookup) {
         LOG_ERR("CLIP", "OOM: dictionary lookup activity");
         requestUpdate();
@@ -753,18 +754,19 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
   auto page = section->loadPage(section->currentPage);
   if (!page) return;
 
-  int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
-  renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
-                                   &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin;
-  orientedMarginLeft += SETTINGS.screenMargin;
-  if (FsHelpers::hasEpubExtension(bookPath)) {
+  readerLayout::OrientedInsets physicalInsets;
+  renderer.getOrientedViewableTRBL(&physicalInsets.top, &physicalInsets.right, &physicalInsets.bottom,
+                                   &physicalInsets.left);
+  const auto footnoteViewport = readerLayout::calculateViewport(renderer.getScreenWidth(), renderer.getScreenHeight(),
+                                                                physicalInsets, SETTINGS.screenMargin, 0);
+  int pageTopOffset = 0;
+  {
     RenderLock lock;
-    orientedMarginTop += verticalBalanceOffsetForPage(*page, renderer, SETTINGS.getReaderFontId(), buildViewportHeight,
-                                                      SETTINGS.getReaderLineCompression(), true);
+    pageTopOffset = verticalBalanceOffsetForPage(*page, renderer, SETTINGS.getReaderFontId(), buildViewportHeight,
+                                                 SETTINGS.getReaderLineCompression());
   }
-  auto selector = makeUniqueNoThrow<EpubReaderFootnoteSelectActivity>(renderer, mappedInput, std::move(page),
-                                                                      orientedMarginLeft, orientedMarginTop);
+  auto selector = makeUniqueNoThrow<EpubReaderFootnoteSelectActivity>(
+      renderer, mappedInput, std::move(page), footnoteViewport.left, footnoteViewport.top + pageTopOffset);
   if (!selector) {
     LOG_ERR("ERA", "OOM: EpubReaderFootnoteSelectActivity");
     return;
@@ -1913,29 +1915,32 @@ void EpubReaderActivity::renderBook() {
     return;
   }
 
-  int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
-  renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
-                                   &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin;
-  orientedMarginLeft += SETTINGS.screenMargin;
-  orientedMarginRight += SETTINGS.screenMargin;
+  readerLayout::OrientedInsets physicalInsets;
+  renderer.getOrientedViewableTRBL(&physicalInsets.top, &physicalInsets.right, &physicalInsets.bottom,
+                                   &physicalInsets.left);
 
   const uint8_t statusBarHeight = UITheme::getReaderStatusBarHeight();
 
+  int bottomStatusInset = 0;
   if (automaticPageTurnActive &&
       (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
-    orientedMarginBottom +=
-        SETTINGS.screenMargin + statusBarHeight + UITheme::getInstance().getMetrics().statusBarVerticalMargin;
+    bottomStatusInset = statusBarHeight + UITheme::getInstance().getMetrics().statusBarVerticalMargin;
   } else {
     // statusBarOffsetY lowers the status line toward the edge; the text follows it down.
     const int statusLane = SETTINGS.statusBarSpec().textLaneVisible(true)
                                ? std::max(0, statusBarHeight - BoardConfig::ACTIVE.statusBarOffsetY)
                                : statusBarHeight;
-    orientedMarginBottom += SETTINGS.screenMargin + statusLane;
+    bottomStatusInset = statusLane;
   }
 
-  const uint16_t viewportWidth = renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight;
-  const uint16_t viewportHeight = renderer.getScreenHeight() - orientedMarginTop - orientedMarginBottom;
+  const auto viewport = readerLayout::calculateViewport(renderer.getScreenWidth(), renderer.getScreenHeight(),
+                                                        physicalInsets, SETTINGS.screenMargin, bottomStatusInset);
+  const int orientedMarginTop = viewport.top;
+  const int orientedMarginRight = viewport.right;
+  const int orientedMarginBottom = viewport.bottom;
+  const int orientedMarginLeft = viewport.left;
+  const uint16_t viewportWidth = static_cast<uint16_t>(viewport.width);
+  const uint16_t viewportHeight = static_cast<uint16_t>(viewport.height);
   buildViewportWidth = viewportWidth;
   buildViewportHeight = viewportHeight;
 
@@ -2351,9 +2356,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   assistance.bodyWidth = std::max(0, renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight);
   assistance.bodyHeight = std::max(0, renderer.getScreenHeight() - orientedMarginTop - orientedMarginBottom);
   const int contentTop =
-      orientedMarginTop + verticalBalanceOffsetForPage(*page, renderer, fontId, assistance.bodyHeight,
-                                                       SETTINGS.getReaderLineCompression(),
-                                                       FsHelpers::hasEpubExtension(bookPath));
+      orientedMarginTop +
+      verticalBalanceOffsetForPage(*page, renderer, fontId, assistance.bodyHeight, SETTINGS.getReaderLineCompression());
   currentPageContentTop = contentTop;
 
   auto* fcm = renderer.getFontCacheManager();

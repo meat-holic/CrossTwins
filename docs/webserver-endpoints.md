@@ -275,6 +275,11 @@ Types:
 
 The font-family setting includes SD-card font families when they are installed.
 
+The `screenMargin` key remains a stored horizontal inset in the settings API
+for compatibility. The local and web settings interfaces label it
+**Paragraph Width** and invert its displayed value; clients reading or writing
+`screenMargin` through this API continue to use the raw stored inset value.
+
 ### `POST /api/settings`
 
 Applies a partial settings update from a JSON object.

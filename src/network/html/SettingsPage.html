@@ -65,6 +65,14 @@
     QUICK_RESUME: 6
   };
 
+  function settingValueForUi(setting, value) {
+    return setting.key === 'screenMargin' ? setting.min + setting.max - value : value;
+  }
+
+  function settingValueForApi(setting, value) {
+    return setting.key === 'screenMargin' ? setting.min + setting.max - value : value;
+  }
+
   function escapeHtml(unsafe) {
     return unsafe
       .replaceAll("&", "&amp;")
@@ -96,7 +104,7 @@
     }
 
     if (setting.type === 'value') {
-      return '<input type="number" id="' + id + '" value="' + setting.value + '"' +
+      return '<input type="number" id="' + id + '" value="' + settingValueForUi(setting, setting.value) + '"' +
         ' min="' + setting.min + '" max="' + setting.max + '" step="' + setting.step + '"' +
         ' onchange="handleSettingChanged(\'' + setting.key + '\')">';
     }
@@ -299,7 +307,7 @@
       // Store original values
       originalValues = {};
       allSettings.forEach(function(s) {
-        originalValues[s.key] = s.value;
+        originalValues[s.key] = settingValueForUi(s, s.value);
       });
 
       // Group by category
@@ -344,7 +352,7 @@
     allSettings.forEach(function(s) {
       const current = getValue(s);
       if (current !== undefined && current !== originalValues[s.key]) {
-        changes[s.key] = current;
+        changes[s.key] = settingValueForApi(s, current);
       }
     });
 
@@ -368,7 +376,8 @@
 
       // Update original values to new values
       for (const key in changes) {
-        originalValues[key] = changes[key];
+        const setting = findSetting(key);
+        originalValues[key] = setting ? getValue(setting) : changes[key];
       }
 
       showWebToast('Settings saved successfully!', false);

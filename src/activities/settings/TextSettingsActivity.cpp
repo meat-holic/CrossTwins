@@ -13,6 +13,7 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "ReaderFontSizes.h"
+#include "ReaderLayout.h"
 #include "ReaderLineSpacing.h"
 #include "SdCardFontSystem.h"
 #include "SettingIndent.h"
@@ -31,7 +32,7 @@ constexpr StrId TAB_NAME_IDS[] = {StrId::STR_FONT, StrId::STR_SIZE, StrId::STR_L
 
 constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
     StrId::STR_LINE_SPACING,          StrId::STR_WORD_SPACING, StrId::STR_CHARACTER_SPACING, StrId::STR_EXTRA_SPACING,
-    StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,    StrId::STR_SCREEN_MARGIN};
+    StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,    StrId::STR_PARAGRAPH_WIDTH};
 constexpr StrId GUIDELINE_PATTERN_IDS[] = {StrId::STR_GUIDELINE_THIN_SOLID,   StrId::STR_GUIDELINE_THICK_SOLID,
                                            StrId::STR_GUIDELINE_SPARSE_DOTS,  StrId::STR_GUIDELINE_DENSE_DOTS,
                                            StrId::STR_GUIDELINE_SHORT_DASHES, StrId::STR_GUIDELINE_LONG_DASHES};
@@ -530,10 +531,16 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
     case LayoutRow::ScreenMargin: {
       std::vector<std::string> options;
       options.reserve((MARGIN_MAX - MARGIN_MIN) / MARGIN_STEP + 1);
-      for (int m = MARGIN_MIN; m <= MARGIN_MAX; m += MARGIN_STEP) options.push_back(std::to_string(m));
-      const int cur = (std::clamp<int>(SETTINGS.screenMargin, MARGIN_MIN, MARGIN_MAX) - MARGIN_MIN) / MARGIN_STEP;
-      optionPopup_.show(StrId::STR_SCREEN_MARGIN, options, cur, [](int idx) {
-        SETTINGS.screenMargin = static_cast<uint8_t>(MARGIN_MIN + idx * MARGIN_STEP);
+      for (int width = MARGIN_MIN; width <= MARGIN_MAX; width += MARGIN_STEP) {
+        options.push_back(std::to_string(width));
+      }
+      const int currentWidth =
+          readerLayout::paragraphWidthFromScreenMargin(SETTINGS.screenMargin, MARGIN_MIN, MARGIN_MAX);
+      const int cur = (currentWidth - MARGIN_MIN) / MARGIN_STEP;
+      optionPopup_.show(StrId::STR_PARAGRAPH_WIDTH, options, cur, [](int idx) {
+        const int paragraphWidth = MARGIN_MIN + idx * MARGIN_STEP;
+        SETTINGS.screenMargin =
+            static_cast<uint8_t>(readerLayout::screenMarginFromParagraphWidth(paragraphWidth, MARGIN_MIN, MARGIN_MAX));
         SETTINGS.saveToFile();
       });
       requestUpdate();
@@ -567,7 +574,8 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
                                                   : I18N.get(StrId::STR_SPACING_ZERO);
     }
     case LayoutRow::ScreenMargin:
-      return std::to_string(SETTINGS.screenMargin);
+      return std::to_string(
+          readerLayout::paragraphWidthFromScreenMargin(SETTINGS.screenMargin, MARGIN_MIN, MARGIN_MAX));
 
     default:
       return "";

@@ -17,20 +17,18 @@ if "currentPageLinkMarginTop" in reader_source:
 selection_setup = reader_source.split("void EpubReaderActivity::startClipSelection", 1)[1].split(
     "if (pageOffset == 0", 1
 )[0]
-selection_offset = selection_setup.split("if (balancePage)", 1)[1].split("}", 1)[0]
-if "RenderLock lock;" not in selection_offset or "verticalBalanceOffsetForPage" not in selection_offset:
+if "RenderLock lock;" not in selection_setup or "verticalBalanceOffsetForPage" not in selection_setup:
     raise AssertionError("selection page metrics must run while holding the render lock")
 footnote_setup = reader_source.split("void EpubReaderActivity::openFootnoteSelect", 1)[1].split(
     "void EpubReaderActivity::", 1
 )[0]
-footnote_offset = footnote_setup.split("if (FsHelpers::hasEpubExtension(bookPath))", 1)[1].split("}", 1)[0]
-if "RenderLock lock;" not in footnote_offset or "verticalBalanceOffsetForPage" not in footnote_offset:
+if "RenderLock lock;" not in footnote_setup or "verticalBalanceOffsetForPage" not in footnote_setup:
     raise AssertionError("footnote page metrics must run while holding the render lock")
 lookup_offset = reader_source.split("int pageTopOffset = 0;", 1)[1].split("const int pageTop =", 1)[0]
 if "RenderLock lock;" not in lookup_offset or "verticalBalanceOffsetForPage" not in lookup_offset:
     raise AssertionError("dictionary page metrics must run while holding the render lock")
-if "FsHelpers::hasEpubExtension(bookPath)" not in reader_source:
-    raise AssertionError("vertical balance must remain gated to EPUB books")
+if "FsHelpers::hasEpubExtension(bookPath)" in reader_source:
+    raise AssertionError("vertical balance must apply through the shared EPUB/TXT/MD reader path")
 link_hit_path = reader_source.split("// Link taps take priority", 1)[1].split("const bool touchMenu", 1)[0]
 if "RenderLock lock;" not in link_hit_path or "currentPageLinks.empty()" in link_hit_path:
     raise AssertionError("link hit tests must read the links and content origin under the render lock")
@@ -367,9 +365,7 @@ struct EpubReaderActivity {
   int currentSpineIndex = 0, buildViewportWidth = 480, buildViewportHeight = 800;
   int currentPageContentTop = 0;
   ReaderRenderSpec renderSpecForCurrentBook(int width, int height) const {
-    ReaderRenderSpec spec = SETTINGS.readerRenderSpec(width, height);
-    spec.widowOrphanControlEnabled = resolveWidowOrphanControlForFormat(true, spec.widowOrphanControlEnabled);
-    return spec;
+    return SETTINGS.readerRenderSpec(width, height);
   }
   int clippingAtPoint(const Page&, int, int) const;
   bool drawClippingHighlights(const Page&, int, int, int) const;

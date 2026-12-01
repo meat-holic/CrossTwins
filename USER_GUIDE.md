@@ -300,7 +300,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Reader Line Spacing**: Choose the space added between lines as a percentage of font size: 0%, +10%, +20% (default), +30%, +45%, +60%, or +75%.
 
-- **Reader Screen Margin**: Controls the screen margins in Reading Mode between 5 and 40 pixels in 5-pixel increments.
+- **Paragraph Width**: Choose a width level from 5 to 40 in steps of 5. Higher values widen the text area and reduce its left and right margins. Existing saved settings retain their previous horizontal inset; device-safe insets and status-bar space remain reserved.
 
 - **Reader Paragraph Alignment**: Set the alignment of paragraphs; options are "Justified" (default), "Left", "Center", or "Right".
 
