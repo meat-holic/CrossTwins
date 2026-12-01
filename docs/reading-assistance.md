@@ -327,8 +327,8 @@ source was changed.
 
 Compared with the RC2-rev.2 base build in the same `default` profile, static
 DRAM use remains 137,849 B and the PlatformIO RAM figure remains 68,608 B.
-PlatformIO application flash use is 5,286,205 B versus 5,286,149 B (+56 B);
-the generated `firmware.bin` is 5,300,736 B versus 5,300,672 B (+64 B). These
+PlatformIO application flash use is 5,286,261 B versus 5,286,149 B (+112 B);
+the generated `firmware.bin` is 5,300,784 B versus 5,300,672 B (+112 B). These
 are link/build totals, not runtime Free Heap or largest-block measurements.
 
 X3/X4 device revalidation for these layout changes is still pending. Verify all
