@@ -2,14 +2,39 @@
 
 namespace readerLayout {
 
-constexpr int paragraphWidthFromScreenMargin(const int screenMargin, const int minMargin, const int maxMargin) {
-  const int clamped = screenMargin < minMargin ? minMargin : screenMargin > maxMargin ? maxMargin : screenMargin;
-  return minMargin + maxMargin - clamped;
+constexpr int paragraphWidthLevelCount(const int minMargin, const int maxMargin, const int marginStep) {
+  return marginStep > 0 && maxMargin >= minMargin ? (maxMargin - minMargin) / marginStep + 1 : 0;
 }
 
-constexpr int screenMarginFromParagraphWidth(const int paragraphWidth, const int minMargin, const int maxMargin) {
-  const int clamped = paragraphWidth < minMargin ? minMargin : paragraphWidth > maxMargin ? maxMargin : paragraphWidth;
-  return minMargin + maxMargin - clamped;
+constexpr int paragraphWidthLevelFromScreenMargin(const int screenMargin, const int minMargin, const int maxMargin,
+                                                  const int marginStep) {
+  const int levelCount = paragraphWidthLevelCount(minMargin, maxMargin, marginStep);
+  if (levelCount == 0) return 1;
+
+  const int clampedMargin = screenMargin < minMargin ? minMargin : screenMargin > maxMargin ? maxMargin : screenMargin;
+  const int nearestMarginStep = (maxMargin - clampedMargin + marginStep / 2) / marginStep;
+  const int boundedMarginStep = nearestMarginStep < 0             ? 0
+                                : nearestMarginStep >= levelCount ? levelCount - 1
+                                                                  : nearestMarginStep;
+  return 1 + boundedMarginStep;
+}
+
+constexpr int screenMarginFromParagraphWidthLevel(const int level, const int minMargin, const int maxMargin,
+                                                  const int marginStep) {
+  const int levelCount = paragraphWidthLevelCount(minMargin, maxMargin, marginStep);
+  if (levelCount == 0) return minMargin;
+
+  const int clampedLevel = level < 1 ? 1 : level > levelCount ? levelCount : level;
+  return maxMargin - (clampedLevel - 1) * marginStep;
+}
+
+constexpr int screenMarginAfterParagraphWidthLevelSelection(const int currentMargin, const int selectedLevel,
+                                                            const int minMargin, const int maxMargin,
+                                                            const int marginStep) {
+  if (paragraphWidthLevelFromScreenMargin(currentMargin, minMargin, maxMargin, marginStep) == selectedLevel) {
+    return currentMargin;
+  }
+  return screenMarginFromParagraphWidthLevel(selectedLevel, minMargin, maxMargin, marginStep);
 }
 
 struct OrientedInsets {

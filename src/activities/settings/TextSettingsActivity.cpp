@@ -530,17 +530,18 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       break;
     case LayoutRow::ScreenMargin: {
       std::vector<std::string> options;
-      options.reserve((MARGIN_MAX - MARGIN_MIN) / MARGIN_STEP + 1);
-      for (int width = MARGIN_MIN; width <= MARGIN_MAX; width += MARGIN_STEP) {
-        options.push_back(std::to_string(width));
+      const int levelCount = readerLayout::paragraphWidthLevelCount(MARGIN_MIN, MARGIN_MAX, MARGIN_STEP);
+      options.reserve(levelCount);
+      for (int level = 1; level <= levelCount; ++level) {
+        options.push_back(std::to_string(level));
       }
-      const int currentWidth =
-          readerLayout::paragraphWidthFromScreenMargin(SETTINGS.screenMargin, MARGIN_MIN, MARGIN_MAX);
-      const int cur = (currentWidth - MARGIN_MIN) / MARGIN_STEP;
-      optionPopup_.show(StrId::STR_PARAGRAPH_WIDTH, options, cur, [](int idx) {
-        const int paragraphWidth = MARGIN_MIN + idx * MARGIN_STEP;
-        SETTINGS.screenMargin =
-            static_cast<uint8_t>(readerLayout::screenMarginFromParagraphWidth(paragraphWidth, MARGIN_MIN, MARGIN_MAX));
+      const int currentLevel =
+          readerLayout::paragraphWidthLevelFromScreenMargin(SETTINGS.screenMargin, MARGIN_MIN, MARGIN_MAX, MARGIN_STEP);
+      optionPopup_.show(StrId::STR_PARAGRAPH_WIDTH, options, currentLevel - 1, [](int idx) {
+        const uint8_t selectedMargin = static_cast<uint8_t>(readerLayout::screenMarginAfterParagraphWidthLevelSelection(
+            SETTINGS.screenMargin, idx + 1, MARGIN_MIN, MARGIN_MAX, MARGIN_STEP));
+        if (selectedMargin == SETTINGS.screenMargin) return;
+        SETTINGS.screenMargin = selectedMargin;
         SETTINGS.saveToFile();
       });
       requestUpdate();
@@ -574,8 +575,8 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
                                                   : I18N.get(StrId::STR_SPACING_ZERO);
     }
     case LayoutRow::ScreenMargin:
-      return std::to_string(
-          readerLayout::paragraphWidthFromScreenMargin(SETTINGS.screenMargin, MARGIN_MIN, MARGIN_MAX));
+      return std::to_string(readerLayout::paragraphWidthLevelFromScreenMargin(SETTINGS.screenMargin, MARGIN_MIN,
+                                                                              MARGIN_MAX, MARGIN_STEP));
 
     default:
       return "";

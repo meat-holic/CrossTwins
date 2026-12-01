@@ -332,7 +332,8 @@ the generated `firmware.bin` is 5,300,784 B versus 5,300,672 B (+112 B). These
 are link/build totals, not runtime Free Heap or largest-block measurements.
 
 X3/X4 device revalidation for these layout changes is still pending. Verify all
-four orientations, Paragraph Width levels 5 through 40, 13 to 16 pt and
+four orientations, Paragraph Width levels 1 through 8 (40 px through 5 px
+left/right insets), 13 to 16 pt and
 supported line spacings, status-bar variants, short and final pages, chapter
 boundaries, images, ruby, mixed fonts, links, footnotes, clipping selection,
 and the first-row reading-assistance overlays. Measure Free Heap/largest block,

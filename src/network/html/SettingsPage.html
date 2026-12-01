@@ -65,12 +65,32 @@
     QUICK_RESUME: 6
   };
 
+  function paragraphWidthLevelCount(setting) {
+    return Math.floor((setting.max - setting.min) / setting.step) + 1;
+  }
+
+  function paragraphWidthLevelForMargin(setting, margin) {
+    const clampedMargin = Math.min(setting.max, Math.max(setting.min, Number(margin)));
+    const nearestMarginStep = Math.floor((setting.max - clampedMargin + setting.step / 2) / setting.step);
+    return 1 + Math.min(paragraphWidthLevelCount(setting) - 1, Math.max(0, nearestMarginStep));
+  }
+
+  function paragraphWidthMarginForLevel(setting, level) {
+    const levelCount = paragraphWidthLevelCount(setting);
+    const clampedLevel = Math.min(levelCount, Math.max(1, Number(level)));
+    return setting.max - (clampedLevel - 1) * setting.step;
+  }
+
   function settingValueForUi(setting, value) {
-    return setting.key === 'screenMargin' ? setting.min + setting.max - value : value;
+    return setting.key === 'screenMargin' ? paragraphWidthLevelForMargin(setting, value) : value;
   }
 
   function settingValueForApi(setting, value) {
-    return setting.key === 'screenMargin' ? setting.min + setting.max - value : value;
+    return setting.key === 'screenMargin' ? paragraphWidthMarginForLevel(setting, value) : value;
+  }
+
+  function settingRangeForUi(setting) {
+    return setting.key === 'screenMargin' ? { min: 1, max: paragraphWidthLevelCount(setting), step: 1 } : setting;
   }
 
   function escapeHtml(unsafe) {
@@ -104,8 +124,10 @@
     }
 
     if (setting.type === 'value') {
+      const range = settingRangeForUi(setting);
       return '<input type="number" id="' + id + '" value="' + settingValueForUi(setting, setting.value) + '"' +
-        ' min="' + setting.min + '" max="' + setting.max + '" step="' + setting.step + '"' +
+        ' min="' + range.min + '" max="' + range.max + '" step="' + range.step + '"' +
+        (setting.key === 'screenMargin' ? ' required' : '') +
         ' onchange="handleSettingChanged(\'' + setting.key + '\')">';
     }
 
@@ -344,6 +366,8 @@
 
   async function saveSettings() {
     const btn = document.getElementById('saveBtn');
+    const paragraphWidthControl = getControl('screenMargin');
+    if (paragraphWidthControl && !paragraphWidthControl.reportValidity()) return;
     btn.disabled = true;
     btn.textContent = 'Saving...';
 
