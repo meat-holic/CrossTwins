@@ -129,6 +129,18 @@ TEST(BookProgressSnapshot, PreservesFourSixAndTenByteProgressMeaning) {
   EXPECT_EQ(loadBookProgress(BOOK_PATH), 67);
 }
 
+TEST(BookProgressSnapshot, AcceptsV10BookMetadataUntilReindexed) {
+  auto legacy = basicBook();
+  legacy.bytes[0] = 10;
+  const auto snapshot = loadSnapshot(progressRecord(1, 5, 10, 6), std::move(legacy));
+  EXPECT_EQ(snapshot.percent, 67);
+  EXPECT_NE(snapshot.chapterTitle[0], '\0');
+
+  auto unsupported = basicBook();
+  unsupported.bytes[0] = 9;
+  EXPECT_EQ(loadSnapshot(progressRecord(1, 5, 10, 6), std::move(unsupported)).percent, -1);
+}
+
 TEST(BookProgressSnapshot, RejectsUnsupportedProgressLengthsAndKeepsUnsupportedTextBooksEmpty) {
   for (const size_t length : {0, 3, 5, 7, 9, 11, 14}) {
     EXPECT_EQ(loadSnapshot(progressRecord(1, 5, 10, length), basicBook(), false).percent, -1) << length;

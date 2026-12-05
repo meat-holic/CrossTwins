@@ -13,7 +13,7 @@
 
 class BookMetadataCache {
  public:
-  static constexpr uint8_t BOOK_CACHE_VERSION = 10;
+  static constexpr uint8_t BOOK_CACHE_VERSION = 11;  // TOC titles stored without soft hyphens
 
   struct BookMetadata {
     std::string title;
