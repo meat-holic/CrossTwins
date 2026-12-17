@@ -251,6 +251,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginRight,
                       int orientedMarginBottom, int orientedMarginLeft);
   void moveLineTracking(LineTrackingDirection direction);
+  void advanceLineTrackingPageLocked(LineTrackingDirection direction);
   bool hasAdjacentPage(bool isForward) const;
   bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
   void renderStatusBar() const;

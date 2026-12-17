@@ -1171,18 +1171,16 @@ void EpubReaderActivity::loop() {
     }
   }
 
-  if (!turnGuardActive && pendingLineTrackingEntryDirection && lineTrackingRuntimeEnabled && section &&
-      lineTrackingSpine == currentSpineIndex && lineTrackingPage == section->currentPage &&
-      lineTrackingLineCount == 0 && !RenderLock::peek()) {
-    const auto direction = *pendingLineTrackingEntryDirection;
-    const bool forward = direction == LineTrackingDirection::Next;
-    if (hasAdjacentPage(forward) && pageTurn(forward)) {
-      pendingLineTrackingEntryDirection = direction;
-      requestUpdate();
-    } else {
+  if (!turnGuardActive && pendingLineTrackingEntryDirection) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock() && pendingLineTrackingEntryDirection && lineTrackingRuntimeEnabled && section &&
+        lineTrackingSpine == currentSpineIndex && lineTrackingPage == section->currentPage &&
+        lineTrackingLineCount == 0) {
+      const auto direction = *pendingLineTrackingEntryDirection;
       pendingLineTrackingEntryDirection.reset();
+      advanceLineTrackingPageLocked(direction);
+      return;
     }
-    return;
   }
 
   if (SETTINGS.lineTrackingEnabled && !mappedInput.hasRemoteClick()) {
@@ -1737,30 +1735,29 @@ bool EpubReaderActivity::hasAdjacentPage(const bool isForward) const {
 }
 
 void EpubReaderActivity::moveLineTracking(const LineTrackingDirection direction) {
-  {
-    RenderLock lock(RenderLock::Mode::Try);
-    if (!lock.ownsLock()) {
-      pendingLineTrackingMove = direction;
-      return;
-    }
-    if (!lineTrackingRuntimeEnabled || !section || lineTrackingSpine != currentSpineIndex ||
-        lineTrackingPage != section->currentPage) {
-      return;
-    }
-
-    const LineTrackingStep step = lineTrackingStep(lineTrackingLineIndex, lineTrackingLineCount, direction);
-    if (!step.crossesPage) {
-      if (step.targetIndex != lineTrackingLineIndex) {
-        lineTrackingLineIndex = step.targetIndex;
-        lastPageTurnTime = millis();
-        requestUpdate();
-      }
-      return;
-    }
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock()) {
+    pendingLineTrackingMove = direction;
+    return;
+  }
+  if (!lineTrackingRuntimeEnabled || !section || lineTrackingSpine != currentSpineIndex ||
+      lineTrackingPage != section->currentPage) {
+    return;
   }
 
+  const LineTrackingStep step = lineTrackingStep(lineTrackingLineIndex, lineTrackingLineCount, direction);
+  if (step.crossesPage) {
+    advanceLineTrackingPageLocked(direction);
+  } else if (step.targetIndex != lineTrackingLineIndex) {
+    lineTrackingLineIndex = step.targetIndex;
+    lastPageTurnTime = millis();
+    requestUpdate();
+  }
+}
+
+void EpubReaderActivity::advanceLineTrackingPageLocked(const LineTrackingDirection direction) {
   const bool forward = direction == LineTrackingDirection::Next;
-  if (!hasAdjacentPage(forward) || !pageTurn(forward)) return;
+  if (!hasAdjacentPage(forward) || !pageTurnLocked(forward)) return;
   pendingLineTrackingEntryDirection = direction;
   requestUpdate();
 }
