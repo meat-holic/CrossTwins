@@ -90,6 +90,8 @@ namespace {
 //      data), and TextBlocks store each complex-script word's drawn form so page turns
 //      never shape.
 // v77: Book-embedded @font-face fonts (publisherFonts joins the header).
+// Upstream v78–v80: text transform, punctuation wrapping, and small caps metrics.
+// CrossTwins v82 combines those layout changes with the existing CrossTwins header.
 // v78 (CrossTwins): Add Focus Reading intensity to the section header.
 // v79 (CrossTwins): Preserve semantic heading metadata in TextBlock flags.
 // v80 (CrossTwins): Add widow/orphan pagination policy to the Section header.

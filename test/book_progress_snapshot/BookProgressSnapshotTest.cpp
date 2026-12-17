@@ -114,6 +114,7 @@ Bytes progressRecord(const uint16_t spine, const uint16_t page, const uint16_t t
 BookProgressSnapshot loadSnapshot(const Bytes& record, BookBinFixture fixture, const bool includeChapter = true,
                                   const size_t progressReadLimit = SIZE_MAX) {
   Storage.clear();
+  Storage.put(BOOK_PATH, {});
   const std::string progressPath = std::string(CACHE_PATH) + "/progress.bin";
   Storage.put(progressPath, record);
   if (progressReadLimit != SIZE_MAX) Storage.setReadLimit(progressPath, progressReadLimit);

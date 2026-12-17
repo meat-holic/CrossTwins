@@ -24,6 +24,11 @@ class BookMetadataCache {
     return loaded;
   }
 
+  // The snapshot fixture exercises EPUB metadata; TXT validation has its own tests.
+  static bool readProgressSizes(const std::string&, uint16_t, uint32_t&, uint32_t&, uint32_t&, uint32_t&) {
+    return false;
+  }
+
   static size_t lastBookBinBytesRead;
   static size_t lastBookBinReadCalls;
 };

@@ -63,6 +63,8 @@ class HalStorage {
     return true;
   }
 
+  bool exists(const char* path) const { return files.contains(path); }
+
   void put(const std::string& path, std::vector<uint8_t> contents) { files[path] = std::move(contents); }
   void setReadLimit(const std::string& path, const size_t limit) { readLimits[path] = limit; }
   void clear() {

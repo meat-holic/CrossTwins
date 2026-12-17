@@ -1,6 +1,7 @@
 # File Formats
 
-These formats describe the SD-card cache files under `/.crosspoint/epub_<hash>/`.
+These formats describe the SD-card cache files under
+`/.crosspoint/epub_<hash>_<size>_<mtime>/`.
 All POD fields are written in the ESP32 little-endian representation used by
 `Serialization.h`; strings are length-prefixed UTF-8.
 
@@ -92,6 +93,18 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 82 (CrossTwins Stable integration)
+
+Rebuilds Sections for upstream CSS text transforms, punctuation line breaking,
+and small caps metrics while retaining the CrossTwins v80 header and heading flag.
+Completed and partial Sections use v82 and `0xC8`. Upstream v80 and CrossTwins
+v80 have different headers; neither is reused. The legacy book cache directory
+is migrated to the source-identity path on access, with its `progress.bin` and
+other book data. The clipping layout signature advances to 4 so old page-local
+word positions are not reused after repagination. Source-offset anchors retain
+their format. Old Sections are dropped before the directory is moved because
+they contain image paths. The reading progress format is unchanged.
+
 ### Version 80 (CrossTwins)
 
 Adds the `widowOrphanControlEnabled` byte after `publisherFonts` in the Section
@@ -132,6 +145,17 @@ this format change.
 CrossTwins adds the `bionicReadingStage` byte (0..5) immediately after
 `focusReadingEnabled` to the upstream version 77 header. Completed and partial
 sections rebuild and clipping layout signatures advance to version 3.
+### Version 79 (upstream)
+
+Binary layout unchanged from Version 77. Invalidates cached line breaks where closing punctuation followed an explicit hyphen or em dash so those sections re-paginate with the punctuation kept attached.
+
+### Version 78 (upstream)
+
+Words are stored after CSS `text-transform` is applied (uppercase, lowercase or
+capitalize), so a cached page holds the transformed text.
+
+CSS cache version 21 appends a `textTransform` byte to each style, after
+`preserveWhitespace`: 0 none, 1 uppercase, 2 lowercase, 3 capitalize, 4 not declared.
 
 ### Version 77
 
@@ -476,7 +500,7 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern:
+Historical ImHex pattern for upstream v74. CrossTwins v82 Sections use a different header and are not supported by this pattern.
 
 ```c++
 import std.mem;

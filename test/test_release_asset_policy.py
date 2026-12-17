@@ -133,14 +133,14 @@ class ReleaseAssetPolicyTests(unittest.TestCase):
 
         platformio = (ROOT / "platformio.ini").read_text(encoding="utf-8")
         rc_environments = re.findall(r"^\[env:([^\]]+_rc|gh_release_rc)\]", platformio, re.MULTILINE)
-        self.assertEqual(len(rc_environments), 9)
+        self.assertEqual(len(rc_environments), 10)
         for environment in rc_environments:
             config = platformio.split(f"[env:{environment}]\n", 1)[1].split("\n[", 1)[0]
             self.assertIn("${sysenv.CROSSPOINT_RELEASE_VERSION}", config)
         configured_version = next(line for line in platformio.splitlines() if line.startswith("version = ")).split("=", 1)[1].strip()
-        self.assertEqual(configured_version, "2.1.0-rc2.rev.3")
+        self.assertEqual(configured_version, "2.1.0")
         self.assertEqual(
-            release_assets.validate_release_tag("v2.1.0-rc2.rev.3", configured_version, False), configured_version
+            release_assets.validate_release_tag("v2.1.0", configured_version, False), configured_version
         )
         header = (ROOT / "src" / "network" / "ReleaseAssetPolicy.h").read_text(encoding="utf-8")
         self.assertIn(f'PREFIX = "{policy["prefix"]}"', header)

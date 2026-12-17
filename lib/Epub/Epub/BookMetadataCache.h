@@ -127,6 +127,9 @@ class BookMetadataCache {
   static bool loadProgressSnapshot(const std::string& cachePath, uint16_t spineIndex, uint16_t page,
                                    uint16_t totalPages, bool includeChapter, int& percent, char* chapterTitle,
                                    size_t chapterTitleCapacity);
+  // Read only the spine sizes needed for saved progress; never open the source book.
+  static bool readProgressSizes(const std::string& cachePath, uint16_t spine, uint32_t& before, uint32_t& through,
+                                uint32_t& total, uint32_t& first);
   SpineEntry getSpineEntry(int index);
   TocEntry getTocEntry(int index);
   // Cumulative byte size up to and including the given spine item (0 if out of range

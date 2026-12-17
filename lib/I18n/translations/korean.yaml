@@ -762,3 +762,8 @@ STR_LINE_TRACKING_BUTTONS: "버튼 설정"
 STR_LINE_TRACKING_FRONT_MAPPING: "전면: 줄 이동, 측면: 페이지 이동"
 STR_LINE_TRACKING_SIDE_MAPPING: "전면: 페이지 이동, 측면: 줄 이동"
 STR_WIDOW_ORPHAN_CONTROL: "본문 행 채우기"
+
+STR_OPDS_FEED_ENTRY_LIMIT_FORMAT: "피드 항목 %u개 표시 (전체 %u개)"
+STR_OPDS_FEED_ITEMS_TRUNCATED: "피드가 표시 한도에 도달했습니다"
+STR_HOLD_FOR_PERCENT_KEYPAD: "%s 길게 눌러 숫자 입력"
+STR_FMT_SERVER_FILENAME: "서버 파일명"

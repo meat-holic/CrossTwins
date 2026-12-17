@@ -325,7 +325,7 @@ TEST(ClippingHighlight, LegacySignatureIncludesPublisherFontMode) {
 TEST(ClippingHighlight, WidowOrphanPolicyPreservesEnabledSignatureAndSeparatesDisabledAnchors) {
   ReaderRenderSpec spec;
   const uint32_t enabledSignature = readerRenderSpecSignature(spec);
-  EXPECT_EQ(enabledSignature, 0x3A8FBBDCU);
+  EXPECT_NE(enabledSignature, 0x3A8FBBDCU);  // Pre-Stable page-local anchors must not match.
   EXPECT_TRUE(spec.widowOrphanControlEnabled);
 
   spec.widowOrphanControlEnabled = false;
@@ -338,15 +338,19 @@ TEST(ClippingHighlight, WidowOrphanPolicyPreservesEnabledSignatureAndSeparatesDi
 }
 
 TEST(SectionCacheFormat, AdvancesOnlyTheSectionCacheContract) {
-  EXPECT_EQ(section_cache_format::SECTION_FILE_VERSION, 80);
-  EXPECT_EQ(section_cache_format::SECTION_FILE_PARTIAL_VERSION, 0xCA);
+  EXPECT_EQ(section_cache_format::SECTION_FILE_VERSION, 82);
+  EXPECT_EQ(section_cache_format::SECTION_FILE_PARTIAL_VERSION, 0xC8);
   EXPECT_EQ(section_cache_format::HEADER_SIZE, 47u);
   EXPECT_FALSE(section_cache_format::isSupportedVersion(79));
   EXPECT_FALSE(section_cache_format::isSupportedVersion(0xCB));
-  EXPECT_TRUE(section_cache_format::isSupportedVersion(80));
-  EXPECT_TRUE(section_cache_format::isSupportedVersion(0xCA));
-  EXPECT_TRUE(section_cache_format::isPartialVersion(0xCA));
-  EXPECT_FALSE(section_cache_format::isPartialVersion(80));
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(80));
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(0xCA));
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(81));
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(0xC9));
+  EXPECT_TRUE(section_cache_format::isSupportedVersion(82));
+  EXPECT_TRUE(section_cache_format::isSupportedVersion(0xC8));
+  EXPECT_TRUE(section_cache_format::isPartialVersion(0xC8));
+  EXPECT_FALSE(section_cache_format::isPartialVersion(82));
 }
 
 TEST(SelectionGeometry, KeepsCursorClearOfHintsOnEitherAxis) {

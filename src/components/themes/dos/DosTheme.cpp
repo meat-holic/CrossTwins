@@ -434,7 +434,7 @@ void DosTheme::drawHomeRecentBooks(GfxRenderer& renderer, const Rect rect, const
 
 void DosTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                const char* btn4) const {
-  if (gpio.hasTouch()) return;
+  if (buttonHintsHidden()) return;
 
   const DosHomeLayout layout = homeLayout(renderer);
   const char* labels[] = {btn1, btn2, btn3, btn4};

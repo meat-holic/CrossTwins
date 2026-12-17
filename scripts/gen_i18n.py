@@ -904,6 +904,7 @@ def main(
     strip_unused: bool = False,
     verbose: bool = False,
     builtin_langs: Optional[str] = None,
+    include_eego_a4: bool = True,
 ) -> None:
     # Default paths (relative to project root)
     default_translations_dir = "lib/I18n/translations"
@@ -961,6 +962,10 @@ def main(
                 print(f"    - {key}")
             print()
             sys.exit(1)
+
+        # Source scanning also sees strings inside device guards.
+        if not include_eego_a4:
+            unused_set.update(k for k in string_keys if k.startswith("STR_EEGO_A4_"))
 
         if verbose and unused_set:
             print(f"  Unused keys ({len(unused_set)}):")
@@ -1102,5 +1107,6 @@ else:
         Import("env")
         main(
             strip_unused=True,
+            include_eego_a4="-DFREEINK_DEVICE_EEGO_A4=1" in env.GetProjectOption("build_flags"),
             builtin_langs=env.GetProjectOption("custom_i18n_builtin_langs", "en,ko"),
         )

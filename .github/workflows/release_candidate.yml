@@ -28,6 +28,8 @@ jobs:
             asset: firmware-picco.bin
           - pio_env: onepage-gh_release_rc
             asset: firmware-onepage.bin
+          - pio_env: ws397-gh_release_rc
+            asset: firmware-ws397.bin
     steps:
       - uses: actions/checkout@v6
         with:
