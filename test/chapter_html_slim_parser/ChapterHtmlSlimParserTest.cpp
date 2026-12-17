@@ -3,6 +3,7 @@
 #include <Epub/converters/ImageDimsProbe.h>
 #include <GfxRenderer.h>
 #include <GuidelinePattern.h>
+#include <Epub/ReaderRenderSpec.h>
 #include <Txt/TxtToHtml.h>
 #include <gtest/gtest.h>
 
@@ -3064,22 +3065,93 @@ TEST(ParagraphIndentation, ReducesOnlyFirstLineAvailableWidth) {
 TEST(ParagraphIndentation, PreviewKeyTracksOffAndWidths) {
   textsettings::PreviewKey off;
   EXPECT_EQ(off.paragraphIndentSpaces, 2);
-  off.paragraphIndentSpaces = 0;
+  off.paragraphIndentSpaces = PARAGRAPH_INDENT_OFF;
   auto on = off;
+  on.paragraphIndentSpaces = 0;
+  EXPECT_NE(off, on);
   on.paragraphIndentSpaces = 5;
   EXPECT_NE(off, on);
   on.paragraphIndentSpaces = 2;
   EXPECT_NE(off, on);
 }
 
-TEST(ParagraphIndentation, MigratesLegacySettingsAndClampsWidths) {
-  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, true), 0);
-  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, false), 2);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, 0, false), 0);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, 2, true), 2);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, 5, false), 5);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, -1, false), 0);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, 300, false), 5);
+TEST(ParagraphIndentation, OffUsesDistinctRenderSpecAndClippingIdentity) {
+  ReaderRenderSpec off;
+  off.paragraphIndentSpaces = PARAGRAPH_INDENT_OFF;
+  ReaderRenderSpec zero = off;
+  zero.paragraphIndentSpaces = 0;
+
+  EXPECT_FALSE(readerRenderSpecsMatch(off, zero));
+  EXPECT_NE(readerRenderSpecSignature(off), readerRenderSpecSignature(zero));
+}
+
+TEST(ParagraphIndentation, SeparatesOffFromNumericZeroAndMigratesLegacySettings) {
+  EXPECT_EQ(paragraphIndentWidth(PARAGRAPH_INDENT_OPTION_OFF), PARAGRAPH_INDENT_OFF);
+  EXPECT_EQ(paragraphIndentWidth(PARAGRAPH_INDENT_OPTION_ZERO), 0);
+  EXPECT_EQ(paragraphIndentWidth(PARAGRAPH_INDENT_OPTION_ONE), 1);
+  EXPECT_EQ(paragraphIndentWidth(PARAGRAPH_INDENT_OPTION_FIVE), 5);
+
+  EXPECT_EQ(migrateParagraphIndentOption(false, 0, true), PARAGRAPH_INDENT_OPTION_ZERO);
+  EXPECT_EQ(migrateParagraphIndentOption(false, 0, false), PARAGRAPH_INDENT_OPTION_TWO);
+  EXPECT_EQ(migrateParagraphIndentOption(true, 0, false), PARAGRAPH_INDENT_OPTION_OFF);
+  EXPECT_EQ(migrateParagraphIndentOption(true, 2, true), PARAGRAPH_INDENT_OPTION_TWO);
+  EXPECT_EQ(migrateParagraphIndentOption(true, 5, false), PARAGRAPH_INDENT_OPTION_FIVE);
+  EXPECT_EQ(migrateParagraphIndentOption(true, -1, false), PARAGRAPH_INDENT_OPTION_ZERO);
+  EXPECT_EQ(migrateParagraphIndentOption(true, 300, false), PARAGRAPH_INDENT_OPTION_FIVE);
+}
+
+TEST(ParagraphIndentation, OffFollowsCssWhileZeroAndPositiveOverrideIt) {
+  const ScopedTempDir tempDir;
+  const std::string htmlPath = (tempDir.path() / "indent.xhtml").string();
+  const std::string cssPath = (tempDir.path() / "indent.css").string();
+  const std::string html =
+      "<html><body><p class='first'>First</p><p>Second</p>"
+      "<p style='text-indent: 2em'>Third</p><div>Fourth</div>"
+      "<p style='text-indent: -1em; padding-left: 2em'>Fifth</p></body></html>";
+  const std::string stylesheet = "p { text-indent: 1.5em } p.first { text-indent: 0 }";
+  for (const auto& [path, content] : {std::pair{htmlPath, html}, std::pair{cssPath, stylesheet}}) {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    ASSERT_EQ(file.write(content.data(), content.size()), content.size());
+  }
+
+  CssParser cssParser(tempDir.path().string());
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(cssPath.c_str(), "rb"));
+    ASSERT_EQ(cssParser.loadFromStream(file), CssParser::ParseResult::Complete);
+  }
+  GfxRenderer renderer;
+  for (const bool cssEnabled : {false, true}) {
+    for (const uint8_t option : {PARAGRAPH_INDENT_OPTION_OFF, PARAGRAPH_INDENT_OPTION_ZERO,
+                                 PARAGRAPH_INDENT_OPTION_TWO}) {
+      SCOPED_TRACE(testing::Message() << "cssEnabled=" << cssEnabled << ", option=" << static_cast<int>(option));
+      const uint8_t indent = paragraphIndentWidth(option);
+      ChapterHtmlSlimParser parser(nullptr, htmlPath, renderer, 0, 1.0f, false, 0, 200, 200, false, false, true, {},
+                                   cssEnabled, "", "", 0, {}, nullptr, cssEnabled ? &cssParser : nullptr);
+      parser.setParagraphIndentSpaces(indent);
+      std::vector<int> offsets;
+      parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
+        for (const auto& element : page->elements) {
+          if (element->getTag() != TAG_PageLine) continue;
+          const auto* block = static_cast<const PageLine&>(*element).getBlock();
+          if (block->wordCount() > 0) offsets.push_back(block->wordXpos(0));
+        }
+      };
+      ASSERT_TRUE(parser.parseAndBuildPages());
+
+      if (option == PARAGRAPH_INDENT_OPTION_OFF) {
+        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{0, 18, 24, 0, -12})
+                                      : (std::vector<int>{0, 0, 0, 0, 0}));
+      } else if (option == PARAGRAPH_INDENT_OPTION_ZERO) {
+        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{0, 0, 0, 0, -12})
+                                      : (std::vector<int>{0, 0, 0, 0, 0}));
+      } else {
+        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{8, 8, 8, 8, -12})
+                                      : (std::vector<int>{8, 8, 8, 8, 8}));
+      }
+    }
+  }
 }
 
 TEST(TextSpacingLayout, TrackingSeparatesCjkTokensAndScalesWordSpaces) {

@@ -12,6 +12,7 @@ struct DictionarySettingsStub {
   uint8_t paragraphIndentSpaces = 0;
   int getReaderFontId() const { return 0; }
   float getReaderLineCompression() const { return 1.0f; }
+  uint8_t getParagraphIndentSpaces() const { return paragraphIndentSpaces; }
   int8_t getCharacterSpacing() const { return 0; }
 };
 

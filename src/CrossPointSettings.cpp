@@ -20,7 +20,6 @@
 #include "SettingsList.h"
 #include "fontIds.h"
 #include "util/MinimalHomeSettingsJson.h"
-#include "util/ParagraphIndentMigration.h"
 #include "util/PluginLocations.h"
 #include "util/ReaderLineSpacingJson.h"
 #include "util/UiFontSettingsJson.h"
@@ -104,6 +103,11 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   };
   forEachBaseSetting(visit);
   reader_line_spacing::writeJson(doc, s.lineSpacing);
+
+  // Keep old firmware readable: its 0 still means no forced indent and cannot
+  // represent the new distinction between Off and numeric zero.
+  const uint8_t legacyIndent = s.getParagraphIndentSpaces();
+  doc["paragraphIndentSpaces"] = legacyIndent == PARAGRAPH_INDENT_OFF ? 0 : legacyIndent;
 
   // Front button remap — managed by RemapFrontButtons sub-activity, not in SettingsList.
   doc["frontButtonBack"] = frontButtonBack;
@@ -243,8 +247,13 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   const auto indentSpaces = doc["paragraphIndentSpaces"];
   const bool hasSavedWidth = indentSpaces.is<int>();
   const int savedWidth = hasSavedWidth ? indentSpaces.as<int>() : 0;
-  paragraphIndentSpaces = migrateParagraphIndentSpaces(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
-  if (!hasSavedWidth || savedWidth < 0 || savedWidth > 5) needsResave = true;
+  const auto indentOption = doc["paragraphIndentation"];
+  const bool hasSavedOption = indentOption.is<int>() && indentOption.as<int>() >= 0 &&
+                              indentOption.as<int>() < PARAGRAPH_INDENT_OPTION_COUNT;
+  if (!hasSavedOption) {
+    paragraphIndentation = migrateParagraphIndentOption(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
+    needsResave = true;
+  }
 
   // Older files stored one combined touch mode under "touchReaderControls":
   // 0=off, 1=tap, 2=swipe, 3=inverted tap. Split it into the master toggle
@@ -390,7 +399,7 @@ ReaderRenderSpec CrossPointSettings::readerRenderSpec(const uint16_t viewportWid
   spec.characterSpacing = getCharacterSpacing();
   spec.wordSpacingPercent = wordSpacing;
   spec.extraParagraphSpacing = extraParagraphSpacing != 0;
-  spec.paragraphIndentSpaces = paragraphIndentSpaces;
+  spec.paragraphIndentSpaces = getParagraphIndentSpaces();
   spec.paragraphAlignment = paragraphAlignment;
   spec.viewportWidth = viewportWidth;
   spec.viewportHeight = viewportHeight;

@@ -282,6 +282,11 @@ Types:
 
 The font-family setting includes SD-card font families when they are installed.
 
+`paragraphIndentation` is an enum whose options are Off, 0, 1, 2, 3, 4, and 5.
+Its `value` is the selected option index. Older settings files using
+`paragraphIndentSpaces` are migrated when loaded; the legacy field is also
+written for older firmware, where Off and numeric zero remain indistinguishable.
+
 The `screenMargin` key remains a stored horizontal inset in the settings API
 for compatibility. The local and web settings interfaces label it
 **Paragraph Width** and invert its displayed value; clients reading or writing

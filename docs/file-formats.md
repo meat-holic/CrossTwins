@@ -105,6 +105,13 @@ word positions are not reused after repagination. Source-offset anchors retain
 their format. Old Sections are dropped before the directory is moved because
 they contain image paths. The reading progress format is unchanged.
 
+The `paragraphIndentSpaces` header byte is now compared using an effective value
+where `0` through `5` mean explicit spaces and `6` means **Off** (follow the
+book's CSS `text-indent`). Earlier Sections used `0` for no forced indentation;
+those Sections remain reusable for explicit zero, while the new Off value
+mismatches the stored header and causes the Section to be rebuilt. The header
+size and Section version are unchanged.
+
 ### Version 80 (CrossTwins)
 
 Adds the `widowOrphanControlEnabled` byte after `publisherFonts` in the Section

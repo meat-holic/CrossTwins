@@ -300,6 +300,8 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Reader Line Spacing**: Choose the space added between lines as a percentage of font size: 0%, +10%, +20% (default), +30%, +45%, +60%, or +75%.
 
+- **Paragraph Indentation**: Choose Off, 0, or 1 to 5 spaces for the first line. Off follows the book's CSS indentation when embedded styles are enabled; 0 explicitly removes nonnegative CSS indentation. Negative CSS hanging indents remain in effect.
+
 - **Paragraph Width**: Choose a level from 1 to 8. The levels map to 40, 35, 30, 25, 20, 15, 10, and 5 px left/right margins; higher levels widen the text area. Existing saved inset values remain unchanged until a level is selected. Device-safe insets and status-bar space remain reserved.
 
 - **Maximize Text Lines**: Off (default) keeps widow/orphan control. Turn it on to allow paragraph first or last lines at page boundaries and use more of the page. This option applies to EPUB, TXT, and Markdown.
