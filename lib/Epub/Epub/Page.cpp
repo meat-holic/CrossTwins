@@ -722,6 +722,27 @@ void Page::fillLineInkBounds(const GfxRenderer& renderer, const int fontId, cons
   }
 }
 
+void Page::prepareGuidelinePositions(const GfxRenderer& renderer, const int fontId, const int xOffset,
+                                     const int yOffset, PageRenderAssistance& assistance,
+                                     PageLineInkBounds* bounds) const {
+  if (!assistance.guidelinesEnabled || !bounds || bounds != assistance.lineInkBounds ||
+      assistance.lineInkBoundsCount != lineCount()) return;
+
+  assistance.guidelinePattern = std::min<uint8_t>(assistance.guidelinePattern, 5);
+  size_t lineIndex = 0;
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const auto& line = static_cast<const PageLine&>(*element);
+    const size_t index = lineIndex++;
+    int y = -1;
+    if (isEligibleBodyLine(elements, line, renderer, fontId, xOffset, yOffset, assistance, index)) {
+      guidelineYForLine(elements, line, renderer, fontId, xOffset, yOffset, assistance, index, y);
+    }
+    bounds[index].guidelineY = y;
+  }
+  assistance.guidelinePositionsPrepared = true;
+}
+
 int Page::bodyLineCount(const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
                         const PageRenderAssistance& assistance) const {
   int count = 0;
@@ -781,13 +802,16 @@ void Page::renderWithAssistance(GfxRenderer& renderer, const int fontId, const i
     if (element->getTag() != TAG_PageLine) continue;
     const auto& line = static_cast<const PageLine&>(*element);
     const size_t currentLineIndex = lineIndex++;
-    if (!isEligibleBodyLine(elements, line, renderer, fontId, xOffset, yOffset, safeAssistance, currentLineIndex))
-      continue;
-    int lineY = 0;
-    if (!guidelineYForLine(elements, line, renderer, fontId, xOffset, yOffset, safeAssistance, currentLineIndex, lineY))
-      continue;
+    int lineY = -1;
+    if (assistance.guidelinePositionsPrepared) {
+      lineY = assistance.lineInkBounds[currentLineIndex].guidelineY;
+    } else if (isEligibleBodyLine(elements, line, renderer, fontId, xOffset, yOffset, safeAssistance,
+                                  currentLineIndex)) {
+      guidelineYForLine(elements, line, renderer, fontId, xOffset, yOffset, safeAssistance, currentLineIndex, lineY);
+    }
     const int thickness = pattern == 1 ? 2 : 1;
-    if (lineY < 0 || lineY + thickness > renderer.getScreenHeight()) continue;
+    if (lineY < 0 || lineY + thickness > renderer.getScreenHeight() ||
+        !renderer.glyphIntersectsStrip(guidelineLeft, lineY, guidelineRight, lineY + thickness)) continue;
     drawGuidelinePatternAvoidingDropCaps(elements, renderer, fontId, xOffset, yOffset, guidelineLeft, lineY,
                                          guidelineRight - guidelineLeft, pattern);
   }

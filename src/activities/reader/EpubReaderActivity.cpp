@@ -2421,6 +2421,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       page->fillLineInkBounds(renderer, fontId, contentTop, lineInkBoundsScratch.get(), cachedBounds);
       assistance.lineInkBounds = lineInkBoundsScratch.get();
       assistance.lineInkBoundsCount = cachedBounds;
+      page->prepareGuidelinePositions(renderer, fontId, orientedMarginLeft, contentTop, assistance,
+                                      lineInkBoundsScratch.get());
     }
   } else {
     lineInkBoundsScratch.reset();

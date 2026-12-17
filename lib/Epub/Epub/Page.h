@@ -53,12 +53,14 @@ class PageLine final : public PageElement {
 struct PageLineInkBounds {
   int32_t top = 0;
   int32_t bottom = 0;
+  int32_t guidelineY = -1;
 };
 
 struct PageRenderAssistance {
   const PageLineInkBounds* lineInkBounds = nullptr;
   size_t lineInkBoundsCount = 0;
   bool guidelinesEnabled = false;
+  bool guidelinePositionsPrepared = false;
   uint8_t guidelinePattern = 0;
   uint8_t guidelinePosition = 3;
   int lineTrackingIndex = -1;
@@ -196,6 +198,8 @@ class Page {
   void renderWithAssistance(GfxRenderer& renderer, int fontId, int xOffset, int yOffset,
                             const PageRenderAssistance& assistance) const;
   size_t lineCount() const;
+  void prepareGuidelinePositions(const GfxRenderer& renderer, int fontId, int xOffset, int yOffset,
+                                 PageRenderAssistance& assistance, PageLineInkBounds* bounds) const;
   void fillLineInkBounds(const GfxRenderer& renderer, int fontId, int yOffset, PageLineInkBounds* bounds,
                          size_t capacity) const;
   bool conservativeContentBottom(const GfxRenderer& renderer, int fontId, float lineCompression,

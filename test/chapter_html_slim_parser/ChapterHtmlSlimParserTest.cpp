@@ -2018,6 +2018,27 @@ TEST_F(ChapterInlineSizeTest, FirstContinuedBodyLineAtContentTopIsSharedByGuidel
   cachedPage->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance);
   ASSERT_EQ(renderer.fillRects.size(), lineBounds.size());
   EXPECT_LT(renderer.fillRects[0].y, renderer.fillRects[1].y);
+
+  // Every wrapped row must have its own position, including the first and last.
+  const auto directGuides = renderer.fillRects;
+  cachedPage->prepareGuidelinePositions(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance, lineBounds.data());
+  ASSERT_TRUE(assistance.guidelinePositionsPrepared);
+  for (const auto mode : {GfxRenderer::BW, GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
+    renderer.fillRects.clear();
+    renderer.renderMode = mode;
+    renderer.codepointMetricCalls = 0;
+    cachedPage->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance);
+    ASSERT_EQ(renderer.fillRects.size(), directGuides.size());
+    for (size_t i = 0; i < directGuides.size(); ++i) EXPECT_EQ(renderer.fillRects[i].y, directGuides[i].y);
+    EXPECT_EQ(renderer.codepointMetricCalls, 0u);
+  }
+
+  renderer.fillRects.clear();
+  const int lastY = directGuides.back().y;
+  renderer.strip = GfxRenderer::StripBand{0, lastY, renderer.getScreenWidth(), lastY + 1};
+  cachedPage->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance);
+  ASSERT_EQ(renderer.fillRects.size(), 1u);
+  EXPECT_EQ(renderer.fillRects[0].y, lastY);
 }
 
 TEST(ReaderVerticalBalance, UsesStandardMetricsAndClampsToContentBottom) {

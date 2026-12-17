@@ -119,13 +119,15 @@ for the page.
 
 The feature stores no extra page framebuffer. While either feature is enabled,
 the reader lazily allocates and reuses a `PageLineInkBounds` scratch array with
-8 bytes per laid-out line. It batch-prewarms page and status-bar glyphs before
+12 bytes per laid-out line. It batch-prewarms page and status-bar glyphs before
 measuring any line, avoiding per-glyph SD font misses during the metrics pass.
 The existing font scan retains its 512-unique-codepoint cap; pages beyond that
 cap can still encounter on-demand glyph misses during metric collection. This
 case needs device measurement with high-coverage CJK text.
 It measures each line once before BW rendering and reuses those bounds for row
-eligibility, Line Tracking, guidelines, and the grayscale pass. Drop-cap bounds
+eligibility, Line Tracking, guidelines, and the grayscale pass. When the scratch
+array holds all rows, guideline Y positions are also prepared once and reused
+across display strips. Incomplete scratch falls back to direct placement. Drop-cap bounds
 are checked per visible horizontal interval, outside the dash-segment loop.
 The scratch array is released when both features are off. If allocation fails,
 rendering falls back to direct glyph measurement; this keeps the page correct
