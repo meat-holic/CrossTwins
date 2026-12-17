@@ -37,7 +37,8 @@ class MinimalTheme final : public RoundedRaffTheme {
                        const char* btn4) const override;
 
   static MinimalHomeLayout homeLayout(const GfxRenderer& renderer, int menuItemCount);
-  static bool drawBackground(GfxRenderer& renderer, Rect contentArea, const char* imagePath);
+  static bool drawBackground(GfxRenderer& renderer, Rect contentArea, const char* imagePath,
+                             bool requireFullQuality = false);
   bool redrawMenuSelection(GfxRenderer& renderer, Rect rect, int buttonCount, int previousIndex, int selectedIndex,
                            const std::function<std::string(int index)>& buttonLabel) const;
 };

@@ -42,6 +42,7 @@
 #include "activities/home/FileBrowserActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
+#include "components/themes/minimal/MinimalBackgroundCache.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
@@ -652,6 +653,7 @@ void SettingsActivity::toggleSelectedSetting() {
           return;
         }
         startActivityForResult(std::move(picker), [this](const ActivityResult& result) {
+          bool prepareBackground = false;
           if (!result.isCancelled) {
             const auto* selected = std::get_if<FilePathResult>(&result.data);
             if (!selected || selected->path.size() >= sizeof(SETTINGS.minimalHomeBackgroundPath)) {
@@ -663,6 +665,7 @@ void SettingsActivity::toggleSelectedSetting() {
               } else {
                 std::memcpy(SETTINGS.minimalHomeBackgroundPath, selected->path.c_str(), selected->path.size() + 1);
                 SETTINGS.saveToFile();
+                prepareBackground = true;
               }
             } else {
               HalFile file;
@@ -679,10 +682,15 @@ void SettingsActivity::toggleSelectedSetting() {
                   } else {
                     std::memcpy(SETTINGS.minimalHomeBackgroundPath, selected->path.c_str(), selected->path.size() + 1);
                     SETTINGS.saveToFile();
+                    prepareBackground = true;
                   }
                 }
               }
             }
+          }
+          if (prepareBackground) {
+            RenderLock lock;
+            minimal_background::prepare(renderer, SETTINGS.minimalHomeBackgroundPath);
           }
           rebuildSettings();
           requestUpdate();
@@ -692,6 +700,7 @@ void SettingsActivity::toggleSelectedSetting() {
       case SettingAction::MinimalClearBackgroundImage:
         SETTINGS.minimalHomeBackgroundPath[0] = '\0';
         SETTINGS.saveToFile();
+        minimal_background::invalidate();
         rebuildSettings();
         break;
       case SettingAction::None:

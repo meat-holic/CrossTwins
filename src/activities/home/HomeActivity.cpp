@@ -24,6 +24,7 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
+#include "components/themes/minimal/MinimalBackgroundCache.h"
 #include "components/UITheme.h"
 #include "components/themes/dos/DosTheme.h"
 #include "components/themes/minimal/MinimalTheme.h"
@@ -731,7 +732,7 @@ void HomeActivity::render(RenderLock&&) {
       : minimalTheme ? minimalLayout.recent
                      : Rect{content.x, metrics.homeTopPadding, content.width, metrics.homeCoverTileHeight};
   if (minimalTheme) {
-    MinimalTheme::drawBackground(renderer, minimalLayout.background, SETTINGS.minimalHomeBackgroundPath);
+    minimal_background::draw(renderer, minimalLayout.background, SETTINGS.minimalHomeBackgroundPath);
     GUI.drawHomeRecentBooks(renderer, recentBooksRect, recentBooks, selectorIndex, recentBookProgress.data(),
                             recentBooks.size());
   } else if (dosTheme) {

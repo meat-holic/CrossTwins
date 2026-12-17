@@ -66,7 +66,8 @@ MinimalHomeLayout MinimalTheme::homeLayout(const GfxRenderer& renderer, const in
   return {toThemeRect(layout.background), toThemeRect(layout.recent), toThemeRect(layout.menu)};
 }
 
-bool MinimalTheme::drawBackground(GfxRenderer& renderer, const Rect contentArea, const char* imagePath) {
+bool MinimalTheme::drawBackground(GfxRenderer& renderer, const Rect contentArea, const char* imagePath,
+                                  const bool requireFullQuality) {
   if (contentArea.width <= 0 || contentArea.height <= 0 || imagePath == nullptr || imagePath[0] == '\0') return true;
 
   const auto clearContent = [&renderer, contentArea] {
@@ -154,9 +155,11 @@ bool MinimalTheme::drawBackground(GfxRenderer& renderer, const Rect contentArea,
     auto rowScratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(bitmapWidth) + bitmap->getRowBytes());
     Atkinson1BitDitherer ditherer(outputWidth);
     if (!rowScratch || !ditherer.isValid()) {
-      LOG_ERR("MIN", "Background dither scratch unavailable; using standard B/W rendering");
-      drawn = renderer.drawBitmap(*bitmap, placement.x, placement.y, contentArea.width, contentArea.height,
-                                  placement.cropX, placement.cropY);
+      LOG_ERR("MIN", "Background dither scratch unavailable");
+      if (!requireFullQuality) {
+        drawn = renderer.drawBitmap(*bitmap, placement.x, placement.y, contentArea.width, contentArea.height,
+                                    placement.cropX, placement.cropY);
+      }
     } else {
       auto* const grayRow = rowScratch.get();
       auto* const bmpRow = grayRow + bitmapWidth;
