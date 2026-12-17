@@ -35,7 +35,7 @@ class WidowOrphanSettingTest(unittest.TestCase):
         self.assertIn("case AssistanceRow::WidowOrphanControl:\n      return !SETTINGS.widowOrphanControlEnabled;", activity)
         self.assertIn('STR_WIDOW_ORPHAN_CONTROL: "Maximize Text Lines"', english)
         self.assertIn('STR_WIDOW_ORPHAN_CONTROL: "\uBCF8\uBB38 \uD589 \uCC44\uC6B0\uAE30"', korean)
-        self.assertIn('STR_READING_ASSISTANCE_TAB: "Access"', english)
+        self.assertIn('STR_READING_ASSISTANCE_TAB: "Assist"', english)
         self.assertIn('STR_READING_ASSISTANCE_TAB: "\uC811\uADFC\uC131"', korean)
         self.assertIn('STR_FOCUS_READING: "\uD3EC\uCEE4\uC2A4 \uB9AC\uB529"', korean)
         self.assertIn('STR_LAYOUT_ASSISTANCE: "Layout Assistance"', english)

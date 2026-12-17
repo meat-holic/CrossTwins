@@ -21,8 +21,8 @@ def method(source, signature):
     return signature + source.split(signature, 1)[1].split("\n}", 1)[0] + "\n}\n"
 
 
-# These strings are visible in the Access tab and need to fit at every supported width.
-assert 'STR_READING_ASSISTANCE_TAB: "Access"' in english
+# These strings are visible in the Assist tab and need to fit at every supported width.
+assert 'STR_READING_ASSISTANCE_TAB: "Assist"' in english
 assert 'STR_READING_ASSISTANCE_TAB: "접근성"' in korean
 
 
