@@ -24,6 +24,7 @@
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
 
@@ -771,7 +772,8 @@ void FontDownloadActivity::promptDeleteSelectedFamily() {
   std::string heading = tr(STR_DELETE);
   const auto& family = families_[pendingDeleteFamilyIndex];
   std::string body = str(family.name);
-  startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, heading, body),
+  startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, heading, body, std::string{},
+                                                                std::string{}, Windows31Theme::isActive()),
                          [this](const ActivityResult& result) { onDeleteConfirmationResult(result); });
 }
 

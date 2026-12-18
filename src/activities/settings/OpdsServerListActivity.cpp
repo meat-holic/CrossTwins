@@ -15,6 +15,7 @@
 #include "activities/browser/OpdsBookBrowserActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "util/OpdsFilename.h"
 
 namespace fui = freeink::ui;
@@ -238,7 +239,10 @@ void OpdsServerListActivity::buildScreen(UiScreen& screen) {
 }
 
 void OpdsServerListActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
+    return;
 
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
   // indicator; the rest of the screen renders through the base skeleton.

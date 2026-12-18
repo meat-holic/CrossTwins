@@ -10,6 +10,7 @@
 
 #include "components/UITheme.h"
 #include "components/UiSliderDialog.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
@@ -214,7 +215,8 @@ void IntervalSelectionActivity::buildIntervalScreen(UiScreen& screen) {
   spec.chromeAction = ACTION_CHROME;
   spec.hintLine1 = hints[0];
   spec.hintLine2 = hints[1];
-  buildSliderDialogScreen(screen, uiTarget, mappedInput, spec);
+  spec.windows31Chrome = !readerActivity && Windows31Theme::isActive();
+  buildSliderDialogScreen(screen, uiTarget, mappedInput, spec, &renderer);
 }
 
 void IntervalSelectionActivity::render(RenderLock&&) {
@@ -224,7 +226,11 @@ void IntervalSelectionActivity::render(RenderLock&&) {
   renderUi();
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), "-", "+");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (!readerActivity && Windows31Theme::isActive()) {
+    Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else {
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
 
   renderer.displayBuffer();
 }

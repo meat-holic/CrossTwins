@@ -13,6 +13,7 @@
 #include "MappedInputManager.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 
 namespace fui = freeink::ui;
 
@@ -228,6 +229,9 @@ void KOReaderSettingsActivity::buildScreen(UiScreen& screen) {
 }
 
 void KOReaderSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
+    return;
   UiListActivity::render(std::move(lock));
 }

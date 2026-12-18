@@ -7,6 +7,7 @@
 
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 
@@ -15,11 +16,14 @@ void ClearCacheActivity::onEnter() {
 
   state = WARNING;
   const char* options[] = {tr(STR_CANCEL), tr(STR_CLEAR_BUTTON)};
-  confirmPopup.showMessage(tr(STR_CLEAR_READING_CACHE), tr(STR_CLEAR_CACHE_WARNING_2), options, 2, 0, [this](int idx) {
-    if (idx == 1) {
-      beginClear();
-    }
-  });
+  confirmPopup.showMessage(
+      tr(STR_CLEAR_READING_CACHE), tr(STR_CLEAR_CACHE_WARNING_2), options, 2, 0,
+      [this](int idx) {
+        if (idx == 1) {
+          beginClear();
+        }
+      },
+      OptionPopup::MessageIcon::Warning);
   requestUpdate();
 }
 
@@ -35,7 +39,9 @@ void ClearCacheActivity::render(RenderLock&&) {
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CLEAR_READING_CACHE));
 
   if (state == WARNING) {
-    confirmPopup.processRender(renderer, mappedInput);
+    confirmPopup.processRender(
+        renderer, mappedInput,
+        Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault);
     return;
   }
 

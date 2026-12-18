@@ -12,6 +12,7 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
@@ -220,7 +221,10 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
 }
 
 void StatusBarSettingsActivity::render(RenderLock&&) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
+    return;
 
   renderer.clearScreen();
 

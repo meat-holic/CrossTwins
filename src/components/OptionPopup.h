@@ -12,6 +12,7 @@
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "components/themes/windows31/Windows31Theme.h"
 
 // Modal option picker drawn over the current screen (no clear) via
 // fui::optionDialog. Touch hit-testing is the SDK's InteractionBuffer: each
@@ -27,10 +28,15 @@
 // publication so a release cannot be dropped during a highlight repaint.
 class OptionPopup {
  public:
+  enum class ChromeStyle : uint8_t { ThemeDefault, Windows31 };
+  using MessageIcon = windows31_ui::MessageIcon;
+
   void show(StrId titleId, const StrId* optionIds, int optionCount, int currentIndex,
             std::function<void(int)> onSelect) {
     title = I18N.get(titleId);
     headline.clear();
+    message.clear();
+    messageIcon = MessageIcon::None;
     patternPreview = false;
     ownedStrings.resize(optionCount);
     for (int i = 0; i < optionCount; i++) {
@@ -43,6 +49,8 @@ class OptionPopup {
             std::function<void(int)> onSelect) {
     title = titleStr;
     headline.clear();
+    message.clear();
+    messageIcon = MessageIcon::None;
     patternPreview = false;
     ownedStrings.resize(optionCount);
     for (int i = 0; i < optionCount; i++) {
@@ -54,22 +62,26 @@ class OptionPopup {
   // As above, plus a subject line inside the dialog (a book or event title).
   // It wraps to several lines under the caption; the dialog grows to fit.
   void show(const char* titleStr, const char* headlineStr, const char* const* options, int optionCount,
-            int currentIndex, std::function<void(int)> onSelect) {
+            int currentIndex, std::function<void(int)> onSelect, const MessageIcon icon = MessageIcon::None) {
     show(titleStr, options, optionCount, currentIndex, std::move(onSelect));
     headline = headlineStr ? headlineStr : "";
+    messageIcon = icon;
   }
 
   // Message dialog: a wrapped body under the (optional) title, like the
   // Wi-Fi forget-network prompt. Pass an empty title for a message-only look.
   void showMessage(const char* titleStr, const char* messageStr, const char* const* options, int optionCount,
-                   int currentIndex, std::function<void(int)> onSelect) {
+                   int currentIndex, std::function<void(int)> onSelect, const MessageIcon icon = MessageIcon::None) {
     show(titleStr, options, optionCount, currentIndex, std::move(onSelect));
     message = messageStr ? messageStr : "";
+    messageIcon = icon;
   }
 
   void show(StrId titleId, std::vector<std::string> options, int currentIndex, std::function<void(int)> onSelect) {
     title = I18N.get(titleId);
     headline.clear();
+    message.clear();
+    messageIcon = MessageIcon::None;
     patternPreview = false;
     ownedStrings = std::move(options);
     activate(currentIndex, std::move(onSelect));
@@ -79,6 +91,8 @@ class OptionPopup {
                              const int currentIndex, std::function<void(int)> onSelect) {
     title = titleStr;
     headline.clear();
+    message.clear();
+    messageIcon = MessageIcon::None;
     patternPreview = true;
     ownedStrings.resize(patternCount);
     for (int i = 0; i < patternCount; ++i) ownedStrings[i] = I18N.get(patternIds[i]);
@@ -172,18 +186,26 @@ class OptionPopup {
     return true;
   }
 
-  bool processRender(GfxRenderer& renderer, const MappedInputManager& input) const {
+  bool processRender(GfxRenderer& renderer, const MappedInputManager& input,
+                     const ChromeStyle chrome = ChromeStyle::ThemeDefault, const char* frameTitle = nullptr) const {
     if (!active) return false;
     const auto popupLabels = input.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-    GUI.drawButtonHints(renderer, popupLabels.btn1, popupLabels.btn2, popupLabels.btn3, popupLabels.btn4);
-    render(renderer);
+    if (chrome == ChromeStyle::Windows31) {
+      Windows31Theme::drawWindows31ButtonHints(renderer, popupLabels.btn1, popupLabels.btn2, popupLabels.btn3,
+                                               popupLabels.btn4);
+    } else {
+      GUI.drawButtonHints(renderer, popupLabels.btn1, popupLabels.btn2, popupLabels.btn3, popupLabels.btn4);
+    }
+    render(renderer, chrome, frameTitle);
     renderer.displayBuffer();
     return true;
   }
 
-  void render(const GfxRenderer& renderer) const {
+  void render(GfxRenderer& renderer, const ChromeStyle chrome = ChromeStyle::ThemeDefault,
+              const char* frameTitle = nullptr) const {
     if (!active) return;
     namespace fui = freeink::ui;
+    const bool windows31 = chrome == ChromeStyle::Windows31;
 
     // Per-render target: a GfxRendererTarget is a renderer reference plus
     // three font ids, so rebuilding it here is trivially cheap and always
@@ -210,12 +232,18 @@ class OptionPopup {
     fui::DialogOption options[MAX_VISIBLE_OPTIONS];
 
     fui::OptionDialogProps props;
-    props.title = title.empty() ? nullptr : title.c_str();
-    props.headline = headline.empty() ? nullptr : headline.c_str();
-    if (!message.empty()) {
+    const bool headlineAsMessageBody =
+        windows31 && message.empty() && messageIcon != MessageIcon::None && !headline.empty();
+    props.title = windows31 || title.empty() ? nullptr : title.c_str();
+    props.headline = headline.empty() || headlineAsMessageBody ? nullptr : headline.c_str();
+    if (!message.empty() && !windows31) {
       props.message = message.c_str();
       props.messageText.font = fui::GfxRendererTarget::FONT_BODY;
       props.messageText.align = fui::TextAlign::Center;
+      props.messageText.maxLines = 6;
+    } else if (!message.empty() || headlineAsMessageBody) {
+      props.messageText.font = fui::GfxRendererTarget::FONT_BODY;
+      props.messageText.align = fui::TextAlign::Left;
       props.messageText.maxLines = 6;
     }
     props.options = options;
@@ -233,6 +261,10 @@ class OptionPopup {
     props.headlineText.font = fui::GfxRendererTarget::FONT_BODY;
     props.headlineText.align = fui::TextAlign::Center;
     props.headlineText.maxLines = 3;
+    if (headlineAsMessageBody) {
+      props.messageText = props.headlineText;
+      props.messageText.align = fui::TextAlign::Left;
+    }
     props.buttonText.font = fui::GfxRendererTarget::FONT_BODY;
     const int16_t innerPadding = static_cast<int16_t>(metrics.optionPopupInnerPadding);
     props.padding = fui::Insets{innerPadding, innerPadding, innerPadding, innerPadding};
@@ -245,15 +277,26 @@ class OptionPopup {
       props.buttonStyles.focused = props.buttonStyles.selected;
       fui::setStyleRadius(props.buttonStyles, theme.listRowRadius);
     }
-    // defaultPopupStyles() has no border, so opt in using the per-theme frame metrics.
+    // The W31 frame supplies the outer double border; its body stays square and white.
     props.styles = fui::defaultPopupStyles();
-    props.styles.normal.border = fui::Paint::solid(fui::Color::Black);
-    props.styles.normal.borderWidth = static_cast<uint8_t>(metrics.popupFrameThickness);
-    props.styles.normal.radius = static_cast<uint8_t>(metrics.popupCornerRadius);
+    if (windows31) {
+      props.styles.normal.border = fui::Paint::none();
+      props.styles.normal.borderWidth = 0;
+      props.styles.normal.radius = 0;
+    } else {
+      props.styles.normal.border = fui::Paint::solid(fui::Color::Black);
+      props.styles.normal.borderWidth = static_cast<uint8_t>(metrics.popupFrameThickness);
+      props.styles.normal.radius = static_cast<uint8_t>(metrics.popupCornerRadius);
+    }
     props.styles.selected = props.styles.normal;
     props.styles.focused = props.styles.normal;
     props.styles.active = props.styles.normal;
     props.styles.disabled = props.styles.normal;
+    if (windows31) {
+      props.buttonStyles = fui::defaultKeyStyles();
+      props.buttonStyles.focused = props.buttonStyles.selected;
+      props.buttonStyles.active = props.buttonStyles.selected;
+    }
     props.buttonHeight =
         fui::clampI16(target.lineHeight(fui::GfxRendererTarget::FONT_BODY) + metrics.optionPopupSelectionVPadding * 2);
 
@@ -264,10 +307,22 @@ class OptionPopup {
                            fui::clampI16(safe.height)};
     const int16_t width =
         fui::clampI16(std::min<int>(screen.width * 3 / 4, screen.width - metrics.optionPopupDialogSideMargin * 2));
-    const int singleOptionHeight = fui::optionDialogHeight(target, props, width);
+    const int16_t titleBarHeight = windows31 ? fui::clampI16(Windows31Theme::windowTitleBarHeight(renderer)) : 0;
+    const int16_t dialogWidth = windows31 ? std::max<int16_t>(0, width - 6) : width;
+    const char* const w31MessageText = message.empty() && headlineAsMessageBody ? headline.c_str() : message.c_str();
+    if (windows31 && (!message.empty() || headlineAsMessageBody)) {
+      const int iconSlot = messageIcon == MessageIcon::None ? 0 : std::min<int>(32, dialogWidth / 3);
+      const int availableTextWidth =
+          std::max<int>(1, dialogWidth - props.padding.left - props.padding.right - iconSlot - (iconSlot > 0 ? 8 : 0));
+      props.contentHeight =
+          fui::measureWrappedText(target, w31MessageText, props.messageText, fui::clampI16(availableTextWidth)).height;
+    }
+    const int singleOptionHeight = fui::optionDialogHeight(target, props, dialogWidth);
     const int maxHeight = screen.height - metrics.optionPopupDialogSideMargin * 2;
-    const int visibleCount = std::clamp(1 + (maxHeight - singleOptionHeight) / (props.buttonHeight + props.gap), 1,
-                                        std::min(count, MAX_VISIBLE_OPTIONS));
+    const int frameExtraHeight = windows31 ? titleBarHeight + 7 : 0;
+    const int maxDialogHeight = std::max(1, maxHeight - frameExtraHeight);
+    const int visibleCount = std::clamp(1 + (maxDialogHeight - singleOptionHeight) / (props.buttonHeight + props.gap),
+                                        1, std::min(count, MAX_VISIBLE_OPTIONS));
     const bool follow = followSelection.exchange(false);
     const int selected = selectedIndex.load();
     if (follow) {
@@ -284,13 +339,34 @@ class OptionPopup {
       options[row].state = index == selected ? fui::StateFocused : fui::StateNormal;
     }
     props.optionCount = static_cast<uint8_t>(visibleCount);
-    const int16_t height = fui::optionDialogHeight(target, props, width);
-    const fui::Rect dialogRect = fui::centeredRect(screen, fui::Size{width, height});
+    const int16_t height = fui::optionDialogHeight(target, props, dialogWidth);
+    const fui::Rect popupRect = fui::centeredRect(screen, fui::Size{width, fui::clampI16(height + frameExtraHeight)});
+    fui::Rect dialogRect = popupRect;
+    if (windows31) {
+      const Rect outer{popupRect.x, popupRect.y, popupRect.width, popupRect.height};
+      const char* titleText = frameTitle ? frameTitle : (title.empty() ? nullptr : title.c_str());
+      Windows31Theme::drawWindowFrame(renderer, outer, titleText, true);
+      const Rect body = Windows31Theme::windowBodyRect(outer, titleBarHeight);
+      dialogRect = fui::Rect{fui::clampI16(body.x), fui::clampI16(body.y), fui::clampI16(body.width),
+                             fui::clampI16(body.height)};
+    }
 
     // Chrome guard first, options after: route() scans newest-first, so the
     // option buttons win inside the dialog and the guard absorbs the rest.
-    frame.hit(dialogRect, ACTION_CHROME, 0, fui::InputTouch);
-    fui::optionDialog(frame, dialogRect, props);
+    frame.hit(popupRect, ACTION_CHROME, 0, fui::InputTouch);
+    const fui::Rect contentBand = fui::optionDialog(frame, dialogRect, props);
+    if (windows31 && (!message.empty() || headlineAsMessageBody) && !contentBand.empty()) {
+      const int iconSlot = messageIcon == MessageIcon::None ? 0 : std::min<int>(32, contentBand.width / 3);
+      if (iconSlot > 0) {
+        const Rect iconArea{contentBand.x, contentBand.y, iconSlot, contentBand.height};
+        Windows31Theme::drawMessageIcon(renderer, iconArea, messageIcon);
+      }
+      const int textX = contentBand.x + iconSlot + (iconSlot > 0 ? 8 : 0);
+      const int textRight = contentBand.right();
+      const fui::Rect messageRect{fui::clampI16(textX), contentBand.y, fui::clampI16(std::max(0, textRight - textX)),
+                                  contentBand.height};
+      target.text(messageRect, w31MessageText, props.messageText);
+    }
     if (patternPreview) {
       const fui::Rect content = dialogRect.inset(props.padding);
       int buttonsWidth = content.width;
@@ -373,6 +449,7 @@ class OptionPopup {
   std::string title;
   std::string headline;
   std::string message;
+  MessageIcon messageIcon = MessageIcon::None;
   std::vector<std::string> ownedStrings;
   std::atomic<int> selectedIndex{0};
   // Only rendering moves the viewport; input queues scroll/follow requests.

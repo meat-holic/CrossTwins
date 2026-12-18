@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 
 namespace fui = freeink::ui;
 
@@ -27,7 +28,10 @@ void HomeButtonSettingsActivity::activateIndex(int index) {
 }
 
 void HomeButtonSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
+    return;
   UiListActivity::render(std::move(lock));
 }
 

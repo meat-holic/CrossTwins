@@ -4,15 +4,18 @@
 
 #include "HalDisplay.h"
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 
 ConfirmationActivity::ConfirmationActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                            const std::string& heading, const std::string& body,
-                                           const std::string& cancelLabel, const std::string& confirmLabel)
+                                           const std::string& cancelLabel, const std::string& confirmLabel,
+                                           const bool windows31Chrome)
     : Activity("Confirmation", renderer, mappedInput),
       heading(heading),
       body(body),
       cancelLabel(cancelLabel),
-      confirmLabel(confirmLabel) {}
+      confirmLabel(confirmLabel),
+      windows31Chrome(windows31Chrome) {}
 
 void ConfirmationActivity::onEnter() {
   Activity::onEnter();
@@ -24,12 +27,15 @@ void ConfirmationActivity::onEnter() {
       cancelLabel.empty() ? I18N.get(StrId::STR_CANCEL) : cancelLabel.c_str(),
       confirmLabel.empty() ? I18N.get(StrId::STR_CONFIRM) : confirmLabel.c_str(),
   };
-  confirmPopup.show(heading.c_str(), body.c_str(), options, 2, 0, [this](int idx) {
-    ActivityResult res;
-    res.isCancelled = (idx != 1);
-    setResult(std::move(res));
-    finish();
-  });
+  confirmPopup.show(
+      heading.c_str(), body.c_str(), options, 2, 0,
+      [this](int idx) {
+        ActivityResult res;
+        res.isCancelled = (idx != 1);
+        setResult(std::move(res));
+        finish();
+      },
+      windows31Chrome ? OptionPopup::MessageIcon::Warning : OptionPopup::MessageIcon::None);
 
   requestUpdate(true);
 }
@@ -37,7 +43,10 @@ void ConfirmationActivity::onEnter() {
 void ConfirmationActivity::render(RenderLock&& lock) {
   renderer.clearScreen();
 
-  if (confirmPopup.processRender(renderer, mappedInput)) return;
+  if (confirmPopup.processRender(
+          renderer, mappedInput,
+          windows31Chrome ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
+    return;
 
   renderer.displayBuffer(HalDisplay::RefreshMode::FAST_REFRESH);
 }
