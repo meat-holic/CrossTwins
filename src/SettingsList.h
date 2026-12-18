@@ -279,32 +279,47 @@ inline SettingInfo buildDoublePowerButtonSetting() {
       "doublePwrBtn", StrId::STR_CAT_CONTROLS);
 }
 
+struct HomeThemeOption {
+  uint8_t value;
+  StrId label;
+};
+
+inline constexpr HomeThemeOption homeThemeOptions[] = {
+    {CrossPointSettings::CLASSIC, StrId::STR_THEME_CLASSIC},
+    {CrossPointSettings::LYRA, StrId::STR_THEME_LYRA},
+    {CrossPointSettings::LYRA_3_COVERS, StrId::STR_THEME_LYRA_EXTENDED},
+    {CrossPointSettings::COVER_GRID, StrId::STR_THEME_COVER_GRID},
+    {CrossPointSettings::DOS, StrId::STR_THEME_DOS},
+    {CrossPointSettings::MINIMAL, StrId::STR_THEME_MINIMAL},
+};
+
 inline std::vector<StrId> homeThemeValues(const bool supportsCoverGrid) {
-  std::vector<StrId> values = {StrId::STR_THEME_CLASSIC, StrId::STR_THEME_LYRA, StrId::STR_THEME_LYRA_EXTENDED,
-                               StrId::STR_THEME_ROUNDEDRAFF};
-  if (supportsCoverGrid) values.push_back(StrId::STR_THEME_COVER_GRID);
-  values.push_back(StrId::STR_THEME_DOS);
-  values.push_back(StrId::STR_THEME_MINIMAL);
+  std::vector<StrId> values;
+  for (const auto& option : homeThemeOptions) {
+    if (supportsCoverGrid || option.value != CrossPointSettings::COVER_GRID) values.push_back(option.label);
+  }
   return values;
 }
 
 inline uint8_t homeThemeDisplayValue(const bool supportsCoverGrid) {
-  if (!supportsCoverGrid) {
-    if (SETTINGS.uiTheme == CrossPointSettings::COVER_GRID) return CrossPointSettings::LYRA;
-    if (SETTINGS.uiTheme > CrossPointSettings::COVER_GRID && SETTINGS.uiTheme < CrossPointSettings::UI_THEME_COUNT) {
-      return SETTINGS.uiTheme - 1;
-    }
+  uint8_t index = 0;
+  for (const auto& option : homeThemeOptions) {
+    if (!supportsCoverGrid && option.value == CrossPointSettings::COVER_GRID) continue;
+    if (option.value == SETTINGS.uiTheme) return index;
+    ++index;
   }
-  return SETTINGS.uiTheme < CrossPointSettings::UI_THEME_COUNT ? SETTINGS.uiTheme : CrossPointSettings::LYRA;
+  return 1;  // Hidden or unsupported themes display as Lyra.
 }
 
 inline void setHomeThemeFromDisplayValue(const bool supportsCoverGrid, const uint8_t displayValue) {
-  if (supportsCoverGrid) {
-    SETTINGS.uiTheme = displayValue < CrossPointSettings::UI_THEME_COUNT ? displayValue : CrossPointSettings::LYRA;
-  } else {
-    SETTINGS.uiTheme = displayValue < CrossPointSettings::COVER_GRID           ? displayValue
-                       : displayValue < CrossPointSettings::UI_THEME_COUNT - 1 ? displayValue + 1
-                                                                               : CrossPointSettings::LYRA;
+  uint8_t index = 0;
+  SETTINGS.uiTheme = CrossPointSettings::LYRA;
+  for (const auto& option : homeThemeOptions) {
+    if (!supportsCoverGrid && option.value == CrossPointSettings::COVER_GRID) continue;
+    if (index++ == displayValue) {
+      SETTINGS.uiTheme = option.value;
+      break;
+    }
   }
   UITheme::getInstance().reload();
 }

@@ -166,6 +166,7 @@ add_subdirectory(upload_staging_path)
 add_subdirectory(screenshot_filename)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME HomeThemeVisibility COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_home_theme_visibility.py)
 add_test(NAME MinimalBackgroundCache COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_minimal_background_cache.py)
 add_test(NAME dos_home_layout COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_dos_home_layout.py)
 add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vector_font_identity.py)
