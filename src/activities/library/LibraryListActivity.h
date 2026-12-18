@@ -56,7 +56,7 @@ class LibraryListActivity final : public UiTabListActivity {
   bool handleButtons() override;
   void navigateButtons() override;
   // The FreeInkUI header owns both the title and search touch target.
-  void drawChrome() override {}
+  void drawChrome() override;
   void drawFooter() override;
   // OptionPopup is a self-contained modal: it owns rendering (and the button
   // hints) whenever it is up.
@@ -150,6 +150,7 @@ class LibraryListActivity final : public UiTabListActivity {
   library::SortOrder sortOrder = library::SortOrder::RecentDesc;
   // One bit per tab; Recent starts descending (newest first).
   uint8_t descendingTabs = 1u << 0;
+  Rect renderedListBody{};
   // Set when the walk finished but the sort did not, so the screen can say the
   // order is discovery order rather than silently showing a wrong one.
   bool degraded = false;

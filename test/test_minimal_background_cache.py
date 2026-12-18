@@ -12,7 +12,7 @@ SETTINGS = (ROOT / "src/activities/settings/SettingsActivity.cpp").read_text(enc
 
 class MinimalBackgroundCacheTest(unittest.TestCase):
     def test_rendering_call_sites_and_fallback(self):
-        partial = HOME.index("theme.redrawMenuSelection(")
+        partial = HOME.index(".redrawMenuSelection(")
         draw = HOME.index("minimal_background::draw(")
         self.assertLess(partial, HOME.index("return;", partial))
         self.assertLess(HOME.index("return;", partial), draw)

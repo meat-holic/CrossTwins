@@ -25,6 +25,7 @@
 #include "components/icons/headerIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/search32.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 #include "util/BookProgress.h"
@@ -72,6 +73,17 @@ const char* tabLabelFor(const int tab) {
   if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
   if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
   return tr(STR_LIBRARY_TAB_RECENT);
+}
+
+Rect windows31LibraryFrame(const GfxRenderer& renderer) {
+  auto& theme = UITheme::getInstance();
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const Rect safe = theme.getScreenSafeArea(renderer, true, false);
+  const Rect header = theme.getHeaderRect(renderer, true, false);
+  const Rect area = UITheme::getContentArea(renderer);
+  const int readoutY = area.y + area.height - metrics.buttonHintsHeight - renderer.getLineHeight(SMALL_FONT_ID);
+  const int windowBottom = std::min(safe.y + safe.height, readoutY - 4);
+  return Windows31Theme::screenWindowRect(renderer, header.y + header.height, windowBottom);
 }
 
 }  // namespace
@@ -882,6 +894,10 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   // rows edge-to-edge.
   props.rowGap = std::max<int16_t>(screen.theme().listRowGap, 6);
   props.headerUnderline = false;
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    props.scrollIndicatorWidth = 6;
+    props.scrollIndicatorInset = 1;
+  }
   const bool recent = activeTabIndex == RECENT_TAB;
   if (recent) {
     props.labelText.maxLines = 2;
@@ -951,7 +967,12 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
 
     item.label = recent ? "" : title.c_str();
     // Group headings stay bare; every book row gets its file-type icon.
-    if (!groupsCollapsed && !rowFile.empty()) item.icon = listIconFor(UITheme::getFileIcon(rowFile), 32);
+    if (!groupsCollapsed && !rowFile.empty()) {
+      const UIIcon icon = UITheme::getFileIcon(rowFile);
+      item.icon = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)
+                      ? Windows31Theme::iconBitmap(icon)
+                      : listIconFor(icon, 32);
+    }
     item.actionValue = static_cast<int16_t>(entry);
     winItems.push_back(item);
     rows++;
@@ -963,6 +984,8 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
 #if FREEINK_CAP_TOUCH
   configureSwipeDelete(screen, props);
 #endif
+  const fui::Rect listBody = screen.body();
+  renderedListBody = Rect{listBody.x, listBody.y, listBody.width, listBody.height};
   screen.list(props);
   if (recent) {
     const fui::Rect body = screen.body();
@@ -1064,7 +1087,8 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto& theme = screen.theme();
   fui::HeaderProps header;
-  header.title = headerTitle();
+  const bool windows31Theme = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
+  header.title = windows31Theme ? nullptr : headerTitle();
   header.titleText = theme.titleText;
   header.titleText.align = theme.headerTitleAlign;
   header.sidePadding = theme.headerSidePadding;
@@ -1097,27 +1121,50 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
   }
   const auto frameRect = screen.frame().screen();
   // Header and tabs share a screen-relative boundary, independent of bezel insets.
-  const fui::Rect band = BaseTheme::headerBand(renderer,
-                                               fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),
-                                                         frameRect.width, static_cast<int16_t>(metrics.headerHeight)},
-                                               header);
+  const Rect windows31Header = UITheme::getInstance().getHeaderRect(renderer, true, false);
+  const fui::Rect requestedHeader =
+      windows31Theme
+          ? fui::Rect{static_cast<int16_t>(windows31Header.x), static_cast<int16_t>(windows31Header.y),
+                      static_cast<int16_t>(windows31Header.width), static_cast<int16_t>(windows31Header.height)}
+          : fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding), frameRect.width,
+                      static_cast<int16_t>(metrics.headerHeight)};
+  const fui::Rect band = BaseTheme::headerBand(renderer, requestedHeader, header);
   fui::header(screen.frame(), band, header);
 }
 
 void LibraryListActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
+  const bool windows31Theme = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
   // The position readout owns the line above the hints; rows must not overlap
   // it.
   constexpr int READOUT_GAP = 4;  // the list's fold sits just above the readout's line box
   const int16_t readoutReserved = static_cast<int16_t>(renderer.getLineHeight(SMALL_FONT_ID) + READOUT_GAP);
   const Rect area = UITheme::getContentArea(renderer);
+  renderedListBody = Rect{};
   const auto bottomInset = static_cast<int16_t>(renderer.getScreenHeight() - area.y - area.height);
   buildHeader(screen);
-  screen.setContentMarginFromScreen(
-      fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                  static_cast<int16_t>(bottomInset + metrics.buttonHintsHeight + readoutReserved), 0});
+  if (windows31Theme) {
+    const Rect frame = windows31LibraryFrame(renderer);
+    const Rect body = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
+    screen.setContentMarginFromScreen(fui::Insets{
+        static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
+        static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
+  } else {
+    screen.setContentMarginFromScreen(
+        fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
+                    static_cast<int16_t>(bottomInset + metrics.buttonHintsHeight + readoutReserved), 0});
+  }
 
-  if (!degraded) buildTabBar(screen);
+  if (!degraded) {
+    if (windows31Theme) {
+      const Rect frame = windows31LibraryFrame(renderer);
+      const Rect body = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
+      buildTabBar(screen, fui::Rect{static_cast<int16_t>(body.x), static_cast<int16_t>(body.y),
+                                    static_cast<int16_t>(body.width), static_cast<int16_t>(body.height)});
+    } else {
+      buildTabBar(screen);
+    }
+  }
   if (bookRowCount() == 0) {
     const char* message = tr(STR_LIBRARY_NO_RESULTS);
     if (filterFailed) {
@@ -1161,6 +1208,11 @@ const char* LibraryListActivity::headerTitle() const {
   return degraded ? tr(STR_LIBRARY_TITLE_UNSORTED) : tr(STR_LIBRARY);
 }
 
+void LibraryListActivity::drawChrome() {
+  if (!UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) return;
+  Windows31Theme::drawWindowFrame(renderer, windows31LibraryFrame(renderer), headerTitle(), true);
+}
+
 void LibraryListActivity::drawHoldHelp() const {
   if (mappedInput.hasTouch() || groupsCollapsed) return;
   const char* help = nullptr;
@@ -1186,11 +1238,19 @@ void LibraryListActivity::drawHoldHelp() const {
 // OptionPopup is a self-contained modal: it owns the whole frame (hints
 // included) whenever it is up, mirroring the FileBrowser pattern.
 void LibraryListActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
+    return;
   UiTabListActivity::render(std::move(lock));
 }
 
 void LibraryListActivity::drawFooter() {
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    if (listCount() > std::max(1, activeNav().visibleRows)) {
+      Windows31Theme::drawScrollArrows(renderer, renderedListBody);
+    }
+  }
   drawPositionReadout();
   drawHoldHelp();
 
@@ -1200,5 +1260,9 @@ void LibraryListActivity::drawFooter() {
   const bool canSearch = tabsFocused() && !degraded;
   const auto labels = mappedInput.mapLabels(backLabel, tabsFocused() ? tr(STR_TOGGLE) : confirmLabel,
                                             canSearch ? tr(STR_SEARCH) : tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else {
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
 }

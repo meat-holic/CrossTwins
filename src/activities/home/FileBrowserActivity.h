@@ -26,6 +26,7 @@ class FileBrowserActivity final : public UiListActivity {
   // Files state
   std::string basepath = "/";
   std::vector<std::string> files;
+  Rect renderedListBody{};
   std::unique_ptr<char[]> fileNameBuffer;
   OptionPopup optionPopup;
 

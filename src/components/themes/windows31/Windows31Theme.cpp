@@ -1,8 +1,10 @@
 #include "Windows31Theme.h"
 
+#include <FreeInkUICore.h>
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <I18n.h>
+#include <components/lists/list.h>
 
 #include <algorithm>
 #include <array>
@@ -14,6 +16,7 @@
 #include "components/UITheme.h"
 
 namespace {
+constexpr int WINDOW_SHADOW_EXTENT = 3;
 constexpr std::array<uint8_t, 128> kDesktopDotTile = [] {
   std::array<uint8_t, 128> tile{};
   tile.fill(0xFF);
@@ -48,6 +51,69 @@ constexpr uint8_t kTransferIcon[32] = {
 constexpr uint8_t kSettingsIcon[32] = {
     0xFF, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xC3, 0xFF, 0xC3, 0xFF, 0xC3, 0xFF, 0x00, 0x00, 0xC3, 0xFF,
     0xC3, 0xFF, 0xC3, 0xFF, 0xC3, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xC3, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+};
+
+constexpr std::array<uint8_t, 32> rotateLegacyIcon(const uint8_t (&bitmap)[32]) {
+  std::array<uint8_t, 32> rotated{};
+  rotated.fill(0xFF);
+  for (int row = 0; row < 16; ++row) {
+    for (int col = 0; col < 16; ++col) {
+      const uint8_t byte = bitmap[row * 2 + (col >> 3)];
+      if (((byte >> (7 - (col & 7))) & 1U) == 0) {
+        const int x = 15 - row;
+        const int y = col;
+        rotated[static_cast<size_t>(y) * 2U + static_cast<size_t>(x / 8)] &= static_cast<uint8_t>(~(0x80U >> (x & 7)));
+      }
+    }
+  }
+  return rotated;
+}
+
+constexpr auto kBookListIcon = rotateLegacyIcon(kBookIcon);
+constexpr auto kFolderListIcon = rotateLegacyIcon(kFolderIcon);
+constexpr auto kLibraryListIcon = rotateLegacyIcon(kLibraryIcon);
+constexpr auto kCatalogListIcon = rotateLegacyIcon(kCatalogIcon);
+constexpr auto kTransferListIcon = rotateLegacyIcon(kTransferIcon);
+constexpr auto kSettingsListIcon = rotateLegacyIcon(kSettingsIcon);
+
+constexpr std::array<uint8_t, 32> checkboxBitmap(const bool checked) {
+  std::array<uint8_t, 32> bitmap{};
+  bitmap.fill(0xFF);
+  const auto ink = [&bitmap](const int x, const int y) constexpr {
+    bitmap[static_cast<size_t>(y) * 2U + static_cast<size_t>(x / 8)] &= static_cast<uint8_t>(~(0x80U >> (x & 7)));
+  };
+  for (int pos = 2; pos <= 13; ++pos) {
+    ink(pos, 2);
+    ink(pos, 13);
+    ink(2, pos);
+    ink(13, pos);
+  }
+  if (checked) {
+    for (int offset = 0; offset < 8; ++offset) {
+      ink(4 + offset, 4 + offset);
+      ink(4 + offset, 11 - offset);
+    }
+  }
+  return bitmap;
+}
+
+constexpr auto kUncheckedCheckbox = checkboxBitmap(false);
+constexpr auto kCheckedCheckbox = checkboxBitmap(true);
+constexpr freeink::ui::BitmapRef kUncheckedCheckboxRef{kUncheckedCheckbox.data(), 16, 16,
+                                                       freeink::ui::BitmapFormat::Mask1};
+constexpr freeink::ui::BitmapRef kCheckedCheckboxRef{kCheckedCheckbox.data(), 16, 16, freeink::ui::BitmapFormat::Mask1};
+
+constexpr std::array<uint16_t, 16> kInformationIcon = {
+    0x07E0, 0x1818, 0x2004, 0x4002, 0x4002, 0x4182, 0x4182, 0x4002,
+    0x4182, 0x4182, 0x4182, 0x4002, 0x2004, 0x1818, 0x07E0, 0x0000,
+};
+constexpr std::array<uint16_t, 16> kWarningIcon = {
+    0x0180, 0x0180, 0x0240, 0x0240, 0x0420, 0x05A0, 0x0810, 0x0990,
+    0x1008, 0x1188, 0x2004, 0x2184, 0x4002, 0x4182, 0x7FFE, 0x0000,
+};
+constexpr std::array<uint16_t, 16> kErrorIcon = {
+    0x07E0, 0x1818, 0x2004, 0x4002, 0x4382, 0x46C2, 0x2C64, 0x1898,
+    0x19B0, 0x2660, 0x4380, 0x4002, 0x2004, 0x1818, 0x07E0, 0x0000,
 };
 
 const uint8_t* iconFor(const UIIcon icon) {
@@ -102,8 +168,8 @@ void drawRaisedButton(const GfxRenderer& renderer, const Rect rect, const char* 
   renderer.setClipRect(oldClip[0], oldClip[1], oldClip[2], oldClip[3]);
 }
 
-void drawWindowTitleBar(const GfxRenderer& renderer, const Rect rect, const int titleBarHeight, const char* title,
-                        const bool active) {
+void drawWindowTitleBarInternal(const GfxRenderer& renderer, const Rect rect, const int titleBarHeight,
+                                const char* title, const bool active) {
   if (rect.width < 24 || rect.height < titleBarHeight + 8) return;
   const int titleX = rect.x + 3;
   const int titleY = rect.y + 3;
@@ -144,15 +210,15 @@ void drawWindowTitleBar(const GfxRenderer& renderer, const Rect rect, const int 
   }
 }
 
-void drawWindowFrame(const GfxRenderer& renderer, const Rect rect, const int titleBarHeight, const char* title,
-                     const bool active) {
+void drawWindowFrameInternal(const GfxRenderer& renderer, const Rect rect, const int titleBarHeight, const char* title,
+                             const bool active) {
   if (rect.width < 24 || rect.height < titleBarHeight + 8) return;
 
   renderer.fillRect(rect.x + 3, rect.y + 3, rect.width, rect.height, true);
   renderer.fillRect(rect.x, rect.y, rect.width, rect.height, false);
   renderer.drawRect(rect.x, rect.y, rect.width, rect.height, true);
   renderer.drawRect(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4, true);
-  drawWindowTitleBar(renderer, rect, titleBarHeight, title, active);
+  drawWindowTitleBarInternal(renderer, rect, titleBarHeight, title, active);
 }
 
 const char* recentTitle(const RecentBook& book) {
@@ -326,6 +392,101 @@ void drawProgramMenuRow(const GfxRenderer& renderer, const Rect body, const int 
 
 }  // namespace
 
+int Windows31Theme::windowTitleBarHeight(const GfxRenderer& renderer) {
+  return std::max(22, renderer.getLineHeight(uiScaleSpec().titleFontId) + 8);
+}
+
+bool Windows31Theme::isActive() { return UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31); }
+
+void Windows31Theme::drawWindowFrame(GfxRenderer& renderer, const Rect rect, const char* title, const bool active) {
+  drawWindowFrameInternal(renderer, rect, windowTitleBarHeight(renderer), title, active);
+}
+
+void Windows31Theme::drawMessageIcon(const GfxRenderer& renderer, const Rect rect,
+                                     const windows31_ui::MessageIcon icon) {
+  if (rect.width <= 0 || rect.height <= 0 || icon == windows31_ui::MessageIcon::None) return;
+
+  const std::array<uint16_t, 16>* bitmap = &kInformationIcon;
+  if (icon == windows31_ui::MessageIcon::Warning) bitmap = &kWarningIcon;
+  if (icon == windows31_ui::MessageIcon::Error) bitmap = &kErrorIcon;
+
+  const int size = std::min({16, rect.width, rect.height});
+  const int originX = rect.x + (rect.width - size) / 2;
+  const int originY = rect.y + (rect.height - size) / 2;
+  for (int y = 0; y < size; ++y) {
+    const int sourceY = y * 16 / size;
+    const uint16_t row = (*bitmap)[static_cast<size_t>(sourceY)];
+    for (int x = 0; x < size; ++x) {
+      const int sourceX = x * 16 / size;
+      if ((row & (0x8000U >> sourceX)) != 0) renderer.drawPixel(originX + x, originY + y, true);
+    }
+  }
+}
+
+Rect Windows31Theme::screenWindowRect(const GfxRenderer& renderer, const int topEdge, const int bottomEdge,
+                                      const int sideInset) {
+  // Keep application windows clear of the shared button-hint band in every
+  // orientation. getScreenSafeArea maps that band to the correct edge.
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  const int safeBottom = std::max(safe.y, safe.y + safe.height - WINDOW_SHADOW_EXTENT);
+  const int top = std::clamp(topEdge, safe.y, safeBottom);
+  const int bottom = std::clamp(bottomEdge, top, safeBottom);
+  const int inset = std::min(std::max(0, sideInset), safe.width / 2);
+  return Rect{safe.x + inset, top, std::max(0, safe.width - 2 * inset), std::max(0, bottom - top)};
+}
+
+Rect Windows31Theme::windowBodyRect(const Rect windowRect, const int titleBarHeight) {
+  return Rect{windowRect.x + 3, windowRect.y + titleBarHeight + 4, std::max(0, windowRect.width - 6),
+              std::max(0, windowRect.height - titleBarHeight - 7)};
+}
+
+void Windows31Theme::drawScrollArrows(const GfxRenderer& renderer, const Rect scrollArea) {
+  if (scrollArea.width < 8 || scrollArea.height < 16) return;
+  const int x = scrollArea.x + scrollArea.width - 4;
+  const int top = scrollArea.y + 4;
+  const int bottom = scrollArea.y + scrollArea.height - 5;
+  renderer.drawLine(x - 3, top + 2, x, top, true);
+  renderer.drawLine(x, top, x + 3, top + 2, true);
+  renderer.drawLine(x - 3, bottom - 2, x, bottom, true);
+  renderer.drawLine(x, bottom, x + 3, bottom - 2, true);
+}
+
+freeink::ui::BitmapRef Windows31Theme::iconBitmap(const UIIcon icon) {
+  const uint8_t* data = kCatalogListIcon.data();
+  switch (icon) {
+    case Folder:
+      data = kFolderListIcon.data();
+      break;
+    case File:
+    case Image:
+    case Text:
+    case Book:
+      data = kBookListIcon.data();
+      break;
+    case Library:
+      data = kLibraryListIcon.data();
+      break;
+    case Transfer:
+      data = kTransferListIcon.data();
+      break;
+    case Settings:
+      data = kSettingsListIcon.data();
+      break;
+    case Plugins:
+    default:
+      data = kCatalogListIcon.data();
+      break;
+  }
+  return freeink::ui::BitmapRef{data, 16, 16, freeink::ui::BitmapFormat::Mask1};
+}
+
+void Windows31Theme::setCheckboxRow(freeink::ui::ListItem& item, const bool checked) {
+  item.value = nullptr;
+  item.toggle = false;
+  item.toggleChecked = false;
+  item.valueIcon = checked ? &kCheckedCheckboxRef : &kUncheckedCheckboxRef;
+}
+
 windows31_home::Layout Windows31Theme::homeLayout(const GfxRenderer& renderer, const int menuItemCount) {
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, !gpio.hasTouch(), false);
   const int statusBottom = std::max(safe.y, HOME_HEADER_BOTTOM);
@@ -353,7 +514,7 @@ void Windows31Theme::drawDesktop(const GfxRenderer& renderer, const windows31_ho
   drawDotStrip(renderer, Rect{area.x, firstY, std::max(0, firstX - area.x), std::max(0, fullBottom - firstY)});
   drawDotStrip(renderer,
                Rect{fullRight, firstY, std::max(0, area.x + area.width - fullRight), std::max(0, fullBottom - firstY)});
-  drawCursor(renderer, layout.cursor);
+  drawCursor(renderer, Rect{layout.cursor.x, layout.cursor.y, layout.cursor.width, layout.cursor.height});
 }
 
 void Windows31Theme::drawHomeRecentBooks(GfxRenderer& renderer, const Rect rect,
@@ -361,8 +522,8 @@ void Windows31Theme::drawHomeRecentBooks(GfxRenderer& renderer, const Rect rect,
                                          const int* progress, const size_t progressCount) const {
   const auto fonts = uiScaleSpec();
   const int titleBarHeight = std::max(22, renderer.getLineHeight(fonts.titleFontId) + 8);
-  drawWindowFrame(renderer, rect, titleBarHeight, tr(STR_WIN31_RECENT_DOCUMENTS),
-                  selectorIndex >= 0 && static_cast<size_t>(selectorIndex) < recentBooks.size());
+  drawWindowFrameInternal(renderer, rect, titleBarHeight, tr(STR_WIN31_RECENT_DOCUMENTS),
+                          selectorIndex >= 0 && static_cast<size_t>(selectorIndex) < recentBooks.size());
   const Rect body{rect.x + 3, rect.y + titleBarHeight + 4, std::max(0, rect.width - 6),
                   std::max(0, rect.height - titleBarHeight - 7)};
   if (body.width <= 0 || body.height <= 0) return;
@@ -446,12 +607,12 @@ bool Windows31Theme::redrawHomeSelection(GfxRenderer& renderer, const windows31_
   if (previousRecent != selectedRecent) {
     const Rect rect{layout.recentWindow.x, layout.recentWindow.y, layout.recentWindow.width,
                     layout.recentWindow.height};
-    drawWindowTitleBar(renderer, rect, layout.titleBarHeight, tr(STR_WIN31_RECENT_DOCUMENTS), selectedRecent);
+    drawWindowTitleBarInternal(renderer, rect, layout.titleBarHeight, tr(STR_WIN31_RECENT_DOCUMENTS), selectedRecent);
   }
   if (previousMenu != selectedMenu) {
     const Rect rect{layout.programWindow.x, layout.programWindow.y, layout.programWindow.width,
                     layout.programWindow.height};
-    drawWindowTitleBar(renderer, rect, layout.titleBarHeight, tr(STR_WIN31_PROGRAM_MANAGER), selectedMenu);
+    drawWindowTitleBarInternal(renderer, rect, layout.titleBarHeight, tr(STR_WIN31_PROGRAM_MANAGER), selectedMenu);
   }
   renderer.setClipRect(previousClip[0], previousClip[1], previousClip[2], previousClip[3]);
   return true;
@@ -462,7 +623,7 @@ void Windows31Theme::drawButtonMenu(GfxRenderer& renderer, const Rect rect, cons
                                     const std::function<UIIcon(int index)>& rowIcon) const {
   const windows31_home::Layout layout = homeLayout(renderer, buttonCount);
   const bool active = selectedIndex >= 0;
-  drawWindowFrame(renderer, rect, layout.titleBarHeight, tr(STR_WIN31_PROGRAM_MANAGER), active);
+  drawWindowFrameInternal(renderer, rect, layout.titleBarHeight, tr(STR_WIN31_PROGRAM_MANAGER), active);
   const Rect body{layout.programBody.x, layout.programBody.y, layout.programBody.width, layout.programBody.height};
   if (body.width <= 0 || body.height <= 0 || layout.menuPageItems <= 0 || layout.menuRowHeight <= 0) return;
 
@@ -478,9 +639,9 @@ void Windows31Theme::drawButtonMenu(GfxRenderer& renderer, const Rect rect, cons
   renderer.setClipRect(previousClip[0], previousClip[1], previousClip[2], previousClip[3]);
 }
 
-void Windows31Theme::drawHomeButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
-                                         const char* btn4) const {
-  if (buttonHintsHidden()) return;
+void Windows31Theme::drawWindows31ButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2,
+                                              const char* btn3, const char* btn4) {
+  if (BaseTheme::buttonHintsHidden()) return;
   const GfxRenderer::Orientation original = renderer.getOrientation();
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
 

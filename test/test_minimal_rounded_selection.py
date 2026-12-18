@@ -10,7 +10,7 @@ home = (root / "src/activities/home/HomeActivity.cpp").read_text(encoding="utf-8
 minimal = (root / "src/components/themes/minimal/MinimalTheme.cpp").read_text(encoding="utf-8")
 assert "if (previousPage != selectedPage) return false;" in minimal
 assert minimal.count("home_menu::Appearance::TEXT_CHIPS") == 3
-assert home.index("theme.redrawMenuSelection(") < home.index("minimal_background::draw(")
+assert home.index(".redrawMenuSelection(") < home.index("minimal_background::draw(")
 fixture = r'''
 #include <algorithm>
 #include <array>

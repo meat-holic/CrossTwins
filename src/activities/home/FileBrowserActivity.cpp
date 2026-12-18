@@ -20,6 +20,7 @@
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 #include "util/BookmarkUtil.h"
@@ -29,6 +30,13 @@ namespace fui = freeink::ui;
 namespace {
 constexpr unsigned long GO_HOME_MS = 1000;
 constexpr size_t NAME_BUFFER_SIZE = 500;
+
+Rect windows31FileBrowserFrame(const GfxRenderer& renderer) {
+  auto& theme = UITheme::getInstance();
+  const Rect safe = theme.getScreenSafeArea(renderer, true, false);
+  const Rect header = theme.getHeaderRect(renderer, true, false);
+  return Windows31Theme::screenWindowRect(renderer, header.y + header.height, safe.y + safe.height);
+}
 
 std::string getBookCachePath(const std::string& path) {
   const char* prefix = nullptr;
@@ -165,7 +173,9 @@ void FileBrowserActivity::provideRow(void* ctx, const uint16_t index, fui::ListI
       item.value = self->rowExtBuf;
     }
   }
-  item.icon = listIconFor(UITheme::getFileIcon(entry));
+  const UIIcon icon = UITheme::getFileIcon(entry);
+  item.icon = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31) ? Windows31Theme::iconBitmap(icon)
+                                                                                   : listIconFor(icon);
   item.actionValue = static_cast<int16_t>(index);
 }
 
@@ -606,7 +616,11 @@ bool FileBrowserActivity::handleButtons() {
 }
 
 void FileBrowserActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault,
+          tr(STR_WIN31_FILE_MANAGER)))
+    return;
   UiListActivity::render(std::move(lock));
 }
 
@@ -620,9 +634,18 @@ std::string getFileExtension(const std::string& filename) {
 
 void FileBrowserActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
+  renderedListBody = Rect{};
   // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    const Rect frame = windows31FileBrowserFrame(renderer);
+    const Rect body = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
+    screen.setContentMarginFromScreen(fui::Insets{
+        static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
+        static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
+  } else {
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
+                                                  static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  }
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   // Full path band at the bottom: separator on top, left-truncated so the
@@ -670,6 +693,10 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   // Tap opens/navigates; long-press shows entry actions (physical buttons stay in loop()).
   props.inputMask = fui::InputTouch | fui::InputLongPress;
   props.valueInset = 8;  // air between the extension and the row edge
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    props.scrollIndicatorWidth = 6;
+    props.scrollIndicatorInset = 1;
+  }
   // Names use up to two small-font lines; shared list layout sizes each row.
   fui::TextStyle label = screen.theme().smallText;
   label.maxLines = 2;
@@ -690,6 +717,8 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
 #if FREEINK_CAP_TOUCH
   if (mode == Mode::Books) configureSwipeDelete(screen, props);
 #endif
+  const fui::Rect listBody = screen.body();
+  renderedListBody = Rect{listBody.x, listBody.y, listBody.width, listBody.height};
   screen.list(props);
 }
 
@@ -702,8 +731,19 @@ void FileBrowserActivity::drawChrome() {
           ? std::string(mode == Mode::PickFirmware ? tr(STR_SELECT_FIRMWARE_FILE) : tr(STR_SELECT_BACKGROUND_IMAGE))
           : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
-  // indicator; the rest of the screen renders through the app.
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());
+  // indicator; the Windows 3.1 window carries the file-manager title.
+  const char* title =
+      UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31) ? nullptr : folderName.c_str();
+  const Rect header = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)
+                          ? UITheme::getInstance().getHeaderRect(renderer, true, false)
+                          : Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight};
+  GUI.drawHeader(renderer, header, title);
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    const char* windowTitle = mode == Mode::PickFirmware          ? tr(STR_SELECT_FIRMWARE_FILE)
+                              : mode == Mode::PickBackgroundImage ? tr(STR_SELECT_BACKGROUND_IMAGE)
+                                                                  : tr(STR_WIN31_FILE_MANAGER);
+    Windows31Theme::drawWindowFrame(renderer, windows31FileBrowserFrame(renderer), windowTitle, true);
+  }
 }
 
 void FileBrowserActivity::drawFooter() {
@@ -713,9 +753,18 @@ void FileBrowserActivity::drawFooter() {
   const bool selectingPickerFile = mode != Mode::Books && !files.empty() && nav.selected >= 0 &&
                                    nav.selected < listCount() && files[nav.selected].back() != '/';
   const char* confirmLabel = files.empty() ? "" : (selectingPickerFile ? tr(STR_SELECT) : tr(STR_OPEN));
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    if (files.size() > static_cast<size_t>(std::max(1, nav.visibleRows))) {
+      Windows31Theme::drawScrollArrows(renderer, renderedListBody);
+    }
+  }
   const auto labels = mappedInput.mapLabels(backLabel, confirmLabel, files.empty() ? "" : tr(STR_DIR_UP),
                                             files.empty() ? "" : tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else {
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
 }
 
 size_t FileBrowserActivity::findEntry(const std::string& name) const {

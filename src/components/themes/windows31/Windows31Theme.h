@@ -1,9 +1,15 @@
 #pragma once
 
+#include <cstdint>
+
 #include "components/themes/BaseTheme.h"
 #include "components/themes/windows31/Windows31HomeLayout.h"
 
 class GfxRenderer;
+
+namespace windows31_ui {
+enum class MessageIcon : uint8_t { None, Information, Warning, Error };
+}  // namespace windows31_ui
 
 namespace Windows31Metrics {
 constexpr ThemeMetrics values = [] {
@@ -23,6 +29,15 @@ class Windows31Theme final : public BaseTheme {
   static constexpr int HOME_HEADER_BOTTOM = 52;
 
   static windows31_home::Layout homeLayout(const GfxRenderer& renderer, int menuItemCount);
+  static bool isActive();
+  static int windowTitleBarHeight(const GfxRenderer& renderer);
+  static void drawWindowFrame(GfxRenderer& renderer, Rect rect, const char* title, bool active);
+  static void drawMessageIcon(const GfxRenderer& renderer, Rect rect, windows31_ui::MessageIcon icon);
+  static Rect screenWindowRect(const GfxRenderer& renderer, int topEdge, int bottomEdge, int sideInset = 8);
+  static Rect windowBodyRect(Rect windowRect, int titleBarHeight);
+  static void drawScrollArrows(const GfxRenderer& renderer, Rect scrollArea);
+  static freeink::ui::BitmapRef iconBitmap(UIIcon icon);
+  static void setCheckboxRow(freeink::ui::ListItem& item, bool checked);
   static void drawDesktop(const GfxRenderer& renderer, const windows31_home::Layout& layout);
 
   void drawHomeRecentBooks(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
@@ -35,7 +50,7 @@ class Windows31Theme final : public BaseTheme {
   void drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
                       const std::function<std::string(int index)>& buttonLabel,
                       const std::function<UIIcon(int index)>& rowIcon) const override;
-  void drawHomeButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
-                           const char* btn4) const;
+  static void drawWindows31ButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
+                                       const char* btn4);
   bool usesHomeCoverImages() const override { return false; }
 };
