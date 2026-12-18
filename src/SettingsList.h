@@ -291,6 +291,7 @@ inline constexpr HomeThemeOption homeThemeOptions[] = {
     {CrossPointSettings::COVER_GRID, StrId::STR_THEME_COVER_GRID},
     {CrossPointSettings::DOS, StrId::STR_THEME_DOS},
     {CrossPointSettings::MINIMAL, StrId::STR_THEME_MINIMAL},
+    {CrossPointSettings::WINDOWS_31, StrId::STR_THEME_WINDOWS31},
 };
 
 inline std::vector<StrId> homeThemeValues(const bool supportsCoverGrid) {

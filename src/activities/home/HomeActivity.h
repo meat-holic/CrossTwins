@@ -20,7 +20,7 @@ class HomeActivity final : public Activity {
   bool recentsLoading = false;
   bool recentsLoaded = false;
   bool firstRenderDone = false;
-  minimal_home::SelectionRedraw minimalSelectionRedraw;
+  minimal_home::SelectionRedraw homeSelectionRedraw;
   bool hasOpdsServers = false;
   bool hasPlugins = false;
   // The home "library" slot (index 2) shows Plugins while the plugin system is

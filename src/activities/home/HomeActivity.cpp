@@ -24,10 +24,11 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
-#include "components/themes/minimal/MinimalBackgroundCache.h"
 #include "components/UITheme.h"
 #include "components/themes/dos/DosTheme.h"
+#include "components/themes/minimal/MinimalBackgroundCache.h"
 #include "components/themes/minimal/MinimalTheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
 
@@ -293,16 +294,19 @@ void HomeActivity::configureForTheme(const bool preserveSelection) {
 
   const auto& metrics = UITheme::getInstance().getMetrics();
   const bool dosTheme = UITheme::getInstance().isThemeActive(CrossPointSettings::DOS);
+  const bool windows31Theme = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
   if (UITheme::getInstance().hasCoverGridHome()) {
     // Screen-lifetime interaction tables and component properties exceed the stack budget.
     coverGridUi = makeUniqueNoThrow<CoverGridHomeUi>(renderer);
     if (!coverGridUi) LOG_ERR("HOME", "OOM: cover grid UI; using standard home");
   }
-  const int recentBookLimit = dosTheme ? DosTheme::recentBooksLimit(renderer) : metrics.homeRecentBooksCount;
+  const int recentBookLimit = dosTheme         ? DosTheme::recentBooksLimit(renderer)
+                              : windows31Theme ? Windows31Theme::RECENT_BOOKS_LIMIT
+                                               : metrics.homeRecentBooksCount;
   loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : recentBookLimit);
   hasContinueReading = !recentBooks.empty();
   recentBookProgress.fill(-1);
-  if (dosTheme) {
+  if (dosTheme || windows31Theme) {
     for (size_t i = 0; i < recentBooks.size() && i < recentBookProgress.size(); ++i) {
       recentBookProgress[i] = loadBookProgress(recentBooks[i].path);
     }
@@ -323,7 +327,7 @@ void HomeActivity::configureForTheme(const bool preserveSelection) {
 
   const auto base = static_cast<int>(recentBooks.size());
   if (!preserveSelection) {
-    selectorIndex = initialMenuItem == HomeMenuItem::NONE ? (dosTheme ? base : 0)
+    selectorIndex = initialMenuItem == HomeMenuItem::NONE ? ((dosTheme || windows31Theme) ? base : 0)
                                                           : base + menuItemToIndex(initialMenuItem, slotItem());
   } else if (hadRecentSelection && !recentBooks.empty()) {
     selectorIndex = std::min(previousRecentSelection, base - 1);
@@ -334,20 +338,20 @@ void HomeActivity::configureForTheme(const bool preserveSelection) {
   }
   {
     // Publish the selection/layout state after any render of the previous theme
-    // has left the framebuffer. The next Minimal frame must be complete before
-    // selection-only redraws can use it as their baseline.
+    // has left the framebuffer. Selection-only redraws need a complete frame.
     RenderLock lock;
     configuredTheme = SETTINGS.uiTheme;
-    minimalSelectionRedraw.requireFullFrame();
+    homeSelectionRedraw.requireFullFrame();
   }
 }
 
 void HomeActivity::setSelectorIndex(const int index) {
-  if (UITheme::getInstance().isThemeActive(CrossPointSettings::MINIMAL)) {
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::MINIMAL) ||
+      UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
     RenderLock lock;
     if (selectorIndex == index) return;
     selectorIndex = index;
-    minimalSelectionRedraw.selectionChanged();
+    homeSelectionRedraw.selectionChanged();
   } else {
     if (selectorIndex == index) return;
     selectorIndex = index;
@@ -376,9 +380,10 @@ void HomeActivity::onExit() {
 
 void HomeActivity::onResume() {
   Activity::onResume();
-  if (UITheme::getInstance().isThemeActive(CrossPointSettings::MINIMAL)) {
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::MINIMAL) ||
+      UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
     RenderLock lock;
-    minimalSelectionRedraw.requireFullFrame();
+    homeSelectionRedraw.requireFullFrame();
     lock.unlock();
     requestUpdate();
   }
@@ -534,6 +539,7 @@ void HomeActivity::loop() {
   // for viewable insets here; DOS rows use their screen-relative text geometry.
   const Rect content = UITheme::getInstance().getContentArea(renderer);
   const bool dosTheme = UITheme::getInstance().isThemeActive(CrossPointSettings::DOS);
+  const bool windows31Theme = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
   const bool minimalTheme = UITheme::getInstance().isThemeActive(CrossPointSettings::MINIMAL);
   const DosHomeLayout dosLayout =
       dosTheme ? DosTheme::homeLayout(renderer, static_cast<int>(recentBooks.size())) : DosHomeLayout{};
@@ -542,21 +548,29 @@ void HomeActivity::loop() {
   const MinimalHomeLayout minimalLayout = minimalTheme
                                               ? MinimalTheme::homeLayout(renderer, renderedMenuCount)
                                               : MinimalHomeLayout{Rect(0, 0, 0, 0), Rect(0, 0, 0, 0), Rect(0, 0, 0, 0)};
+  const windows31_home::Layout windows31Layout =
+      windows31Theme ? Windows31Theme::homeLayout(renderer, renderedMenuCount) : windows31_home::Layout{};
   const int coverColumnCount = std::max(1, metrics.homeRecentBooksCount);
-  const int recentLimit = dosTheme ? dosLayout.recentBookCount : coverColumnCount;
+  const int recentLimit = dosTheme         ? dosLayout.recentBookCount
+                          : windows31Theme ? Windows31Theme::RECENT_BOOKS_LIMIT
+                                           : coverColumnCount;
   const int recentCount = std::min(static_cast<int>(recentBooks.size()), recentLimit);
   const int coverColumnWidth = (content.width - 2 * metrics.contentSidePadding) / coverColumnCount;
   int touchedBook = -1;
   const auto coverTouch =
-      dosTheme       ? mappedInput.rowTouch(touchedBook, dosLayout.recentRowsTop, dosLayout.recentRowStep, recentCount,
-                                            dosLayout.contentX, renderer.getScreenWidth() - dosLayout.contentX,
-                                            dosLayout.recentRowStep)
-      : minimalTheme ? mappedInput.rowTouch(
-                           touchedBook, minimalLayout.recent.y, std::max(1, minimalLayout.recent.height), recentCount,
-                           minimalLayout.recent.x, minimalLayout.recent.width, std::max(1, minimalLayout.recent.height))
-                     : mappedInput.colTouch(touchedBook, content.x + metrics.contentSidePadding, coverColumnWidth,
-                                            recentCount, metrics.homeTopPadding,
-                                            metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
+      dosTheme ? mappedInput.rowTouch(touchedBook, dosLayout.recentRowsTop, dosLayout.recentRowStep, recentCount,
+                                      dosLayout.contentX, renderer.getScreenWidth() - dosLayout.contentX,
+                                      dosLayout.recentRowStep)
+      : windows31Theme ? mappedInput.rowTouch(touchedBook, windows31Layout.recentBody.y, windows31Layout.recentRowStep,
+                                              recentCount, windows31Layout.recentBody.x,
+                                              windows31Layout.recentBody.x + windows31Layout.recentBody.width,
+                                              windows31Layout.recentRowStep)
+      : minimalTheme   ? mappedInput.rowTouch(
+                             touchedBook, minimalLayout.recent.y, std::max(1, minimalLayout.recent.height), recentCount,
+                             minimalLayout.recent.x, minimalLayout.recent.width, std::max(1, minimalLayout.recent.height))
+                       : mappedInput.colTouch(touchedBook, content.x + metrics.contentSidePadding, coverColumnWidth,
+                                              recentCount, metrics.homeTopPadding,
+                                              metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
   if (coverTouch != MappedInputManager::RowTouch::None) {
     // No touch-down highlight: repainting it cost a full panel refresh before
     // the tap's own. The tap selects and activates in one refresh.
@@ -568,20 +582,28 @@ void HomeActivity::loop() {
     return;
   }
 
-  const int menuTop = dosTheme       ? dosLayout.menuRowsTop
+  const int menuTop = dosTheme         ? dosLayout.menuRowsTop
+                      : windows31Theme ? windows31Layout.menuRowsTop
                       : minimalTheme ? minimalLayout.menu.y
                                      : metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset;
   int menuRow = -1;
   // Row height from the theme, not the metrics table: RoundedRaff draws
   // font-derived rows and the touch grid must match the visuals exactly.
   const int menuRowHeight =
-      dosTheme ? DosTheme::homeMenuRowHeight(renderer, renderedMenuCount, static_cast<int>(recentBooks.size()))
-               : GUI.getMenuRowHeight(renderer);
+      dosTheme         ? DosTheme::homeMenuRowHeight(renderer, renderedMenuCount, static_cast<int>(recentBooks.size()))
+      : windows31Theme ? windows31Layout.menuRowHeight
+                       : GUI.getMenuRowHeight(renderer);
   const int menuRowStep =
-      dosTheme ? DosTheme::homeMenuRowStep(renderer, renderedMenuCount, static_cast<int>(recentBooks.size()))
-               : menuRowHeight + metrics.menuSpacing;
+      dosTheme         ? DosTheme::homeMenuRowStep(renderer, renderedMenuCount, static_cast<int>(recentBooks.size()))
+      : windows31Theme ? windows31Layout.menuRowHeight
+                       : menuRowHeight + metrics.menuSpacing;
   int menuRowBase = 0;
   int touchMenuRowCount = renderedMenuCount;
+  if (windows31Theme) {
+    const int selectedMenuIndex = selectorIndex - static_cast<int>(recentBooks.size());
+    menuRowBase = windows31Layout.menuPageStart(selectedMenuIndex);
+    touchMenuRowCount = std::max(0, std::min(windows31Layout.menuPageItems, renderedMenuCount - menuRowBase));
+  }
   if (minimalTheme) {
     const int pageItems = std::max(1, minimalLayout.menu.height / std::max(1, menuRowStep));
     const int selectedMenuIndex =
@@ -589,8 +611,11 @@ void HomeActivity::loop() {
     menuRowBase = (std::max(0, selectedMenuIndex) / pageItems) * pageItems;
     touchMenuRowCount = std::max(0, std::min(pageItems, renderedMenuCount - menuRowBase));
   }
-  const auto menuTouch =
-      mappedInput.rowTouch(menuRow, menuTop, menuRowStep, touchMenuRowCount, 0, INT32_MAX, menuRowHeight);
+  const int menuTouchLeft = windows31Theme ? windows31Layout.programBody.x : 0;
+  const int menuTouchRight =
+      windows31Theme ? windows31Layout.programBody.x + windows31Layout.programBody.width : INT32_MAX;
+  const auto menuTouch = mappedInput.rowTouch(menuRow, menuTop, menuRowStep, touchMenuRowCount, menuTouchLeft,
+                                              menuTouchRight, menuRowHeight);
   if (menuTouch != MappedInputManager::RowTouch::None) {
     menuRow += menuRowBase;
     const int touchedIndex =
@@ -615,6 +640,7 @@ void HomeActivity::render(RenderLock&&) {
   if (configuredTheme != SETTINGS.uiTheme) return;
 
   const bool dosTheme = UITheme::getInstance().isThemeActive(CrossPointSettings::DOS);
+  const bool windows31Theme = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
   const bool minimalTheme = UITheme::getInstance().isThemeActive(CrossPointSettings::MINIMAL);
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
@@ -626,6 +652,8 @@ void HomeActivity::render(RenderLock&&) {
   const MinimalHomeLayout minimalLayout = minimalTheme
                                               ? MinimalTheme::homeLayout(renderer, renderedMenuCount)
                                               : MinimalHomeLayout{Rect(0, 0, 0, 0), Rect(0, 0, 0, 0), Rect(0, 0, 0, 0)};
+  const windows31_home::Layout windows31Layout =
+      windows31Theme ? Windows31Theme::homeLayout(renderer, renderedMenuCount) : windows31_home::Layout{};
   // Content columns clear the bezel insets on rounded panels. The header
   // self-insets in drawHeader, so only the cover/menu need it here.
   const Rect content = UITheme::getInstance().getContentArea(renderer);
@@ -679,20 +707,24 @@ void HomeActivity::render(RenderLock&&) {
     menuIcons.insert(menuIcons.begin(), Book);
   }
 
-  if (minimalTheme && minimalSelectionRedraw.canRedrawSelection()) {
-    const auto& theme = static_cast<const MinimalTheme&>(GUI);
-    const int previousSelectorIndex = minimalSelectionRedraw.previousSelection();
-    const int previousMenuIndex = metrics.homeContinueReadingInMenu
-                                      ? previousSelectorIndex
-                                      : previousSelectorIndex - static_cast<int>(recentBooks.size());
-    const int selectedMenuIndex =
-        metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - static_cast<int>(recentBooks.size());
-    if (theme.redrawMenuSelection(renderer, minimalLayout.menu, static_cast<int>(menuItems.size()), previousMenuIndex,
-                                  selectedMenuIndex,
-                                  [&menuItems](int index) { return std::string(menuItems[index]); })) {
-      // Recent-book details are informational; only the menu row changes on
-      // selection movement.
-      minimalSelectionRedraw.selectionRendered(selectorIndex);
+  if ((minimalTheme || windows31Theme) && homeSelectionRedraw.canRedrawSelection()) {
+    const int previousSelectorIndex = homeSelectionRedraw.previousSelection();
+    const auto label = [&menuItems](int index) { return std::string(menuItems[index]); };
+    const auto icon = [&menuIcons](int index) { return menuIcons[index]; };
+    const bool redrawn =
+        minimalTheme
+            ? static_cast<const MinimalTheme&>(GUI).redrawMenuSelection(
+                  renderer, minimalLayout.menu, static_cast<int>(menuItems.size()),
+                  metrics.homeContinueReadingInMenu ? previousSelectorIndex
+                                                    : previousSelectorIndex - static_cast<int>(recentBooks.size()),
+                  metrics.homeContinueReadingInMenu ? selectorIndex
+                                                    : selectorIndex - static_cast<int>(recentBooks.size()),
+                  label)
+            : static_cast<const Windows31Theme&>(GUI).redrawHomeSelection(
+                  renderer, windows31Layout, recentBooks, recentBookProgress.data(), recentBooks.size(),
+                  previousSelectorIndex, selectorIndex, static_cast<int>(menuItems.size()), label, icon);
+    if (redrawn) {
+      homeSelectionRedraw.selectionRendered(selectorIndex);
       renderer.displayBuffer(HalDisplay::FAST_REFRESH);
       return;
     }
@@ -707,14 +739,17 @@ void HomeActivity::render(RenderLock&&) {
     coverRendered = false;
   }
   // A retained Lyra cover snapshot must not be pasted over DOS or Minimal home content.
-  bool bufferRestored = !dosTheme && !minimalTheme && coverRendered && coverBufferStored && restoreCoverBuffer();
+  bool bufferRestored =
+      !dosTheme && !minimalTheme && !windows31Theme && coverRendered && coverBufferStored && restoreCoverBuffer();
 
   // Band spans topPadding..homeTopPadding: the cover tile starts at the fixed
   // homeTopPadding, so the height must shrink by topPadding or the band (and a
   // centered title, e.g. RoundedRaff's book title) sinks into the tile.
   // Home is the stack root: no back button in its header.
-  const Rect headerRect =
-      dosTheme ? dosLayout.header : Rect{0, metrics.topPadding, pageWidth, metrics.homeTopPadding - metrics.topPadding};
+  const Rect headerRect = dosTheme ? dosLayout.header
+                          : windows31Theme
+                              ? Rect{0, metrics.topPadding, pageWidth, windows31Layout.desktop.y - metrics.topPadding}
+                              : Rect{0, metrics.topPadding, pageWidth, metrics.homeTopPadding - metrics.topPadding};
   const char* headerTitle = minimalTheme                                                ? nullptr
                             : metrics.homeContinueReadingInMenu && !recentBooks.empty() ? recentBooks[0].title.c_str()
                                                                                         : nullptr;
@@ -728,14 +763,20 @@ void HomeActivity::render(RenderLock&&) {
   // which sub-region of the framebuffer to snapshot. ~16 KB in Portrait
   // instead of the 48 KB full framebuffer the previous bind captured.
   const Rect recentBooksRect =
-      dosTheme       ? dosLayout.recent
-      : minimalTheme ? minimalLayout.recent
-                     : Rect{content.x, metrics.homeTopPadding, content.width, metrics.homeCoverTileHeight};
+      dosTheme         ? dosLayout.recent
+      : windows31Theme ? Rect{windows31Layout.recentWindow.x, windows31Layout.recentWindow.y,
+                              windows31Layout.recentWindow.width, windows31Layout.recentWindow.height}
+      : minimalTheme   ? minimalLayout.recent
+                       : Rect{content.x, metrics.homeTopPadding, content.width, metrics.homeCoverTileHeight};
   if (minimalTheme) {
     minimal_background::draw(renderer, minimalLayout.background, SETTINGS.minimalHomeBackgroundPath);
     GUI.drawHomeRecentBooks(renderer, recentBooksRect, recentBooks, selectorIndex, recentBookProgress.data(),
                             recentBooks.size());
   } else if (dosTheme) {
+    GUI.drawHomeRecentBooks(renderer, recentBooksRect, recentBooks, selectorIndex, recentBookProgress.data(),
+                            recentBooks.size());
+  } else if (windows31Theme) {
+    Windows31Theme::drawDesktop(renderer, windows31Layout);
     GUI.drawHomeRecentBooks(renderer, recentBooksRect, recentBooks, selectorIndex, recentBookProgress.data(),
                             recentBooks.size());
   } else {
@@ -749,7 +790,9 @@ void HomeActivity::render(RenderLock&&) {
   }
 
   const Rect menuRect =
-      dosTheme       ? dosLayout.menu
+      dosTheme         ? dosLayout.menu
+      : windows31Theme ? Rect{windows31Layout.programWindow.x, windows31Layout.programWindow.y,
+                              windows31Layout.programWindow.width, windows31Layout.programWindow.height}
       : minimalTheme ? minimalLayout.menu
                      : Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset,
                             content.width,
@@ -768,12 +811,17 @@ void HomeActivity::render(RenderLock&&) {
 
   const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
                                             tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (windows31Theme) {
+    static_cast<const Windows31Theme&>(GUI).drawHomeButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3,
+                                                                labels.btn4);
+  } else {
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
 
   renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
 
-  if (minimalTheme) {
-    minimalSelectionRedraw.fullFrameRendered(selectorIndex);
+  if (minimalTheme || windows31Theme) {
+    homeSelectionRedraw.fullFrameRendered(selectorIndex);
   }
 
   firstRenderDone = true;

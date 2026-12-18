@@ -13,7 +13,7 @@ CrossTwins 2.1.0 RC2-rev.3 integrates the selected CrossPoint Reader 2.1.0 RC2 u
 - Recent-book progress in the Lyra home screen and an image slideshow for BMP and PNG files.
 - BLE page turners with configurable key mappings, plus the existing Wi-Fi, Web UI, and OTA workflows.
 
-The Gallaemok DOS home theme was ported after RC3 and is retained alongside Lyra, RoundedRaff, and Minimal.
+The Gallaemok DOS home theme was ported after RC3 and is retained alongside Lyra, RoundedRaff, Minimal, and Windows 3.1.
 Its home screen includes a sysinfo panel for free and largest contiguous default heap, CPU clock frequency in MHz (not
 utilization), uptime, and the internal SoC temperature when supported; unsupported or failed temperature readings are
 marked unavailable.
@@ -68,7 +68,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
   - OPDS browser with saved servers (up to 8), search, pagination, and direct download; hold Back for one second and release in a catalog to return to the main menu
   - OTA update checks and installs from GitHub releases
 
-- **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff, Gallaemok DOS, Minimal), sleep screen modes including transparent overlays, front/side button remapping, status bar controls including the Memory Monitor's free heap/largest-block diagnostics, power-button behavior, refresh cadence, and more. Minimal places recent-book details above a text menu, supports left/center/right menu alignment, and can display an optional SD-card BMP or PNG behind the center content; in B/W mode, grayscale images use 1-bit Atkinson dithering, while existing 1-bit BMPs are drawn as-is. PNG transparency is composited against white.
+- **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff, Gallaemok DOS, Minimal, Windows 3.1), sleep screen modes including transparent overlays, front/side button remapping, status bar controls including the Memory Monitor's free heap/largest-block diagnostics, power-button behavior, refresh cadence, and more. Minimal places recent-book details above a text menu, supports left/center/right menu alignment, and can display an optional SD-card BMP or PNG behind the center content; in B/W mode, grayscale images use 1-bit Atkinson dithering, while existing 1-bit BMPs are drawn as-is. PNG transparency is composited against white.
 
 - **Localization**: English and Korean interface, with CJK fallback, RTL and Indic shaping for books using compatible fonts.
 

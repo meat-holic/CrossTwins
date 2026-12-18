@@ -220,7 +220,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     COVER_GRID = 4,
     DOS = 5,
     MINIMAL = 6,
-    UI_THEME_COUNT = 7
+    WINDOWS_31 = 7,
+    UI_THEME_COUNT = 8
   };
 
   enum MINIMAL_MENU_ALIGNMENT : uint8_t {

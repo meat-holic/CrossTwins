@@ -20,6 +20,7 @@
 #include "components/themes/lyra/LyraTheme.h"
 #include "components/themes/minimal/MinimalTheme.h"
 #include "components/themes/roundedraff/RoundedRaffTheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 
 UITheme UITheme::instance;
 
@@ -47,8 +48,7 @@ bool UITheme::usesSingleLyraHome() {
 void UITheme::drawCoverGridHome(CoverGridHomeUi& home) { home.renderUi(); }
 
 void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
-  if (type == CrossPointSettings::ROUNDEDRAFF ||
-      (type == CrossPointSettings::COVER_GRID && !supportsCoverGrid())) {
+  if (type == CrossPointSettings::ROUNDEDRAFF || (type == CrossPointSettings::COVER_GRID && !supportsCoverGrid())) {
     type = CrossPointSettings::LYRA;
   }
 
@@ -101,6 +101,17 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
       currentTheme = std::move(theme);
       currentMetrics = &MinimalMetrics::values;
       LOG_DBG("UI", "Using Minimal theme");
+      break;
+    }
+    case CrossPointSettings::UI_THEME::WINDOWS_31: {
+      auto theme = makeUniqueNoThrow<Windows31Theme>();
+      if (!theme) {
+        LOG_ERR("UI", "OOM: Windows 3.1 theme");
+        return;
+      }
+      currentTheme = std::move(theme);
+      currentMetrics = &Windows31Metrics::values;
+      LOG_DBG("UI", "Using Windows 3.1 theme");
       break;
     }
   }

@@ -1,0 +1,41 @@
+#pragma once
+
+#include "components/themes/BaseTheme.h"
+#include "components/themes/windows31/Windows31HomeLayout.h"
+
+class GfxRenderer;
+
+namespace Windows31Metrics {
+constexpr ThemeMetrics values = [] {
+  ThemeMetrics metrics = BaseMetrics::values;
+  metrics.homeCoverHeight = 0;
+  metrics.homeCoverTileHeight = 0;
+  metrics.homeRecentBooksCount = 2;
+  metrics.homeContinueReadingInMenu = false;
+  metrics.menuSpacing = 0;
+  return metrics;
+}();
+}  // namespace Windows31Metrics
+
+class Windows31Theme final : public BaseTheme {
+ public:
+  static constexpr int RECENT_BOOKS_LIMIT = 2;
+  static constexpr int HOME_HEADER_BOTTOM = 52;
+
+  static windows31_home::Layout homeLayout(const GfxRenderer& renderer, int menuItemCount);
+  static void drawDesktop(const GfxRenderer& renderer, const windows31_home::Layout& layout);
+
+  void drawHomeRecentBooks(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
+                           int selectorIndex, const int* progress, size_t progressCount) const override;
+  bool redrawHomeSelection(GfxRenderer& renderer, const windows31_home::Layout& layout,
+                           const std::vector<RecentBook>& recentBooks, const int* progress, size_t progressCount,
+                           int previousSelectorIndex, int selectedSelectorIndex, int menuItemCount,
+                           const std::function<std::string(int index)>& buttonLabel,
+                           const std::function<UIIcon(int index)>& rowIcon) const;
+  void drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
+                      const std::function<std::string(int index)>& buttonLabel,
+                      const std::function<UIIcon(int index)>& rowIcon) const override;
+  void drawHomeButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
+                           const char* btn4) const;
+  bool usesHomeCoverImages() const override { return false; }
+};

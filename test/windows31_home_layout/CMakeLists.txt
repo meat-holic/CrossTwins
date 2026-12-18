@@ -1,0 +1,3 @@
+add_executable(Windows31HomeLayoutTest Windows31HomeLayoutTest.cpp)
+target_link_libraries(Windows31HomeLayoutTest PRIVATE crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(Windows31HomeLayoutTest)

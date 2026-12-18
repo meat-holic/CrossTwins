@@ -18,15 +18,15 @@ struct CrossPointSettings {
   uint8_t uiTheme = LYRA;
 } SETTINGS;
 enum class StrId { STR_THEME_CLASSIC, STR_THEME_LYRA, STR_THEME_LYRA_EXTENDED,
- STR_THEME_COVER_GRID, STR_THEME_DOS, STR_THEME_MINIMAL };
+ STR_THEME_COVER_GRID, STR_THEME_DOS, STR_THEME_MINIMAL, STR_THEME_WINDOWS31 };
 struct UITheme { static UITheme& getInstance() { static UITheme x; return x; } void reload() {} };
 struct HomeThemeOption''' + mapping + '''
 int main() {
   static_assert(CrossPointSettings::ROUNDEDRAFF == 3 && CrossPointSettings::MINIMAL == 6);
   for (bool grid : {false, true}) {
     auto labels = homeThemeValues(grid);
-    assert(labels.size() == (grid ? 6u : 5u));
-    uint8_t expected[] = {0, 1, 2, 4, 5, 6};
+    assert(labels.size() == (grid ? 7u : 6u));
+    uint8_t expected[] = {0, 1, 2, 4, 5, 6, 7};
     for (uint8_t i=0; i<labels.size(); ++i) {
       setHomeThemeFromDisplayValue(grid, i);
       assert(SETTINGS.uiTheme == expected[!grid && i >= 3 ? i+1 : i]);
