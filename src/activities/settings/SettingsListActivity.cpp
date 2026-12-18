@@ -6,11 +6,15 @@
 
 #include <algorithm>
 
+#include "CrossPointSettings.h"
 #include "FirmwareVersion.h"
 #include "MappedInputManager.h"
 #include "SettingsActivity.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "components/UiAppHost.h"
+#include "components/themes/windows31/Windows31Theme.h"
+#include "fontIds.h"
 
 namespace fui = freeink::ui;
 
@@ -20,6 +24,23 @@ constexpr int16_t ICON_SIZE = 32;
 constexpr const freeink::Icon* SECTION_ICONS[SETTINGS_SECTION_COUNT] = {
     &icon_settings_32, &icon_smartphone_32, &icon_book_open_32, &icon_pointer_32, &icon_library_32, &icon_wifi_32,
 };
+
+constexpr UIIcon SECTION_WINDOWS31_ICONS[SETTINGS_SECTION_COUNT] = {
+    Settings, Image, Book, Plugins, Library, Wifi,
+};
+
+Rect windows31SettingsFrame(const GfxRenderer& renderer) {
+  auto& theme = UITheme::getInstance();
+  const Rect safe = theme.getScreenSafeArea(renderer, true, false);
+  const Rect header = theme.getHeaderRect(renderer, true, false);
+  return Windows31Theme::screenWindowRect(renderer, header.y + header.height, safe.y + safe.height);
+}
+
+void setWindowBodyMargin(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const Rect body) {
+  screen.setContentMarginFromScreen(fui::Insets{
+      static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
+      static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
+}
 }  // namespace
 
 SettingsListActivity::SettingsListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -52,16 +73,24 @@ void SettingsListActivity::rebuildRows() {
   for (size_t i = 0; i < SETTINGS_SECTION_COUNT; ++i) {
     auto& item = rowItems_[i];
     item.label = I18N.get(SETTINGS_SECTION_TITLES[i]);
-    item.icon = fui::bitmapFromIcon(*SECTION_ICONS[i]);
+    item.icon = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)
+                    ? Windows31Theme::iconBitmap(SECTION_WINDOWS31_ICONS[i])
+                    : fui::bitmapFromIcon(*SECTION_ICONS[i]);
     item.actionValue = static_cast<int16_t>(i);
   }
 }
 
 void SettingsListActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    const Rect frame = windows31SettingsFrame(renderer);
+    setWindowBodyMargin(screen, renderer,
+                        Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer)));
+  } else {
+    // Content below the GUI.drawHeader band, above the button hints.
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
+                                                  static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  }
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   fui::ListProps props;
@@ -107,6 +136,22 @@ void SettingsListActivity::drawChrome() {
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Version rides in the header's trailing label slot: the footer position
   // conflicts with button hints on non-touch devices.
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight},
-                 tr(STR_SETTINGS_TITLE), CROSSTWINS_VERSION_DISPLAY);
+  const bool windows31 = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
+  const Rect header = windows31 ? UITheme::getInstance().getHeaderRect(renderer, true, false)
+                                : Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight};
+  if (windows31) {
+    GUI.drawHeader(renderer, header, "", CROSSTWINS_VERSION_DISPLAY);
+    Windows31Theme::drawWindowFrame(renderer, windows31SettingsFrame(renderer), tr(STR_WIN31_CONTROL_PANEL), true);
+  } else {
+    GUI.drawHeader(renderer, header, tr(STR_SETTINGS_TITLE), CROSSTWINS_VERSION_DISPLAY);
+  }
+}
+
+void SettingsListActivity::drawFooter() {
+  if (!UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    UiListActivity::drawFooter();
+    return;
+  }
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }

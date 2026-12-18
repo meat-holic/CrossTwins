@@ -237,6 +237,7 @@ class SettingsActivity final : public UiListActivity {
   void activateIndex(int index) override;
   bool handleCustomInput() override;
   const char* headerTitle() const override;
+  void drawChrome() override;
   void drawFooter() override;
 
  public:

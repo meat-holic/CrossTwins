@@ -16,10 +16,12 @@
 #include "ReaderLayout.h"
 #include "ReaderLineSpacing.h"
 #include "SdCardFontSystem.h"
-#include "SettingsList.h"
 #include "SettingIndent.h"
+#include "SettingsList.h"
 #include "TextSettingsPreview.h"
 #include "components/UITheme.h"
+#include "components/UiAppHost.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
@@ -76,6 +78,17 @@ constexpr int WORD_SPACING_MIN = CrossPointSettings::WORD_SPACING_MIN;
 constexpr int WORD_SPACING_MAX = CrossPointSettings::WORD_SPACING_MAX;
 constexpr int WORD_SPACING_STEP = CrossPointSettings::WORD_SPACING_STEP;
 static_assert(std::size(WORD_SPACING_IDS) == (WORD_SPACING_MAX - WORD_SPACING_MIN) / WORD_SPACING_STEP + 1);
+
+Rect windows31TextSettingsFrame(const GfxRenderer& renderer, const int topEdge) {
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  return Windows31Theme::screenWindowRect(renderer, topEdge, safe.y + safe.height);
+}
+
+void setWindowBodyMargin(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const Rect body) {
+  screen.setContentMarginFromScreen(fui::Insets{
+      static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
+      static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
+}
 }  // namespace
 
 TextSettingsActivity::TextSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -275,10 +288,18 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   const int tabTop = afterHeader + previewHeight;
   const int rightInset = renderer.getScreenWidth() - (safeArea.x + safeArea.width);
   const int bottomInset = renderer.getScreenHeight() - (safeArea.y + safeArea.height);
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(tabTop), static_cast<int16_t>(rightInset),
-                                                static_cast<int16_t>(bottomInset), static_cast<int16_t>(safeArea.x)});
-
-  buildTabBar(screen);
+  const bool windows31 = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
+  if (windows31) {
+    const Rect tabFrame = windows31TextSettingsFrame(renderer, tabTop);
+    const Rect body = Windows31Theme::windowBodyRect(tabFrame, Windows31Theme::windowTitleBarHeight(renderer));
+    setWindowBodyMargin(screen, renderer, body);
+    buildTabBar(screen, fui::Rect{static_cast<int16_t>(body.x), static_cast<int16_t>(body.y),
+                                  static_cast<int16_t>(body.width), static_cast<int16_t>(body.height)});
+  } else {
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(tabTop), static_cast<int16_t>(rightInset),
+                                                  static_cast<int16_t>(bottomInset), static_cast<int16_t>(safeArea.x)});
+    buildTabBar(screen);
+  }
 
   // rowItems_ (label/actionValue) was built by rebuildRowItems() when the tab
   // was last switched; only the live value text needs refreshing here, by
@@ -307,9 +328,16 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
     }
     rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
     if ((tab_ == Tab::Style || tab_ == Tab::ReadingAssistance) && rowValues_[i].empty()) {
-      GUI.setCheckboxRow(rowItems_[i], tab_ == Tab::Style ? styleRowChecked(i) : assistanceRowChecked(i));
+      const bool checked = tab_ == Tab::Style ? styleRowChecked(i) : assistanceRowChecked(i);
+      if (windows31)
+        Windows31Theme::setCheckboxRow(rowItems_[i], checked);
+      else
+        GUI.setCheckboxRow(rowItems_[i], checked);
     } else if (tab_ == Tab::Layout && i == static_cast<int>(LayoutRow::ParaSpacing)) {
-      GUI.setCheckboxRow(rowItems_[i], SETTINGS.extraParagraphSpacing);
+      if (windows31)
+        Windows31Theme::setCheckboxRow(rowItems_[i], SETTINGS.extraParagraphSpacing);
+      else
+        GUI.setCheckboxRow(rowItems_[i], SETTINGS.extraParagraphSpacing);
     }
   }
 
@@ -324,6 +352,10 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   // maxLines=2 also marks the style explicitly set (see SettingsActivity).
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;
+  if (windows31) {
+    props.scrollIndicatorWidth = 6;
+    props.scrollIndicatorInset = 1;
+  }
   syncTabListViewport(screen, props);
   screen.list(props);
 }
@@ -364,7 +396,9 @@ const char* TextSettingsActivity::confirmLabelText() const {
 }
 
 void TextSettingsActivity::drawChrome() {
-  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), tr(STR_TEXT_SETTINGS));
+  const bool windows31 = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
+  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false),
+                 windows31 ? "" : tr(STR_TEXT_SETTINGS));
 
   const char* familyName = (currentFamilyIndex_ >= 0 && currentFamilyIndex_ < static_cast<int>(fonts_.size()))
                                ? fonts_[currentFamilyIndex_].name.c_str()
@@ -385,15 +419,33 @@ void TextSettingsActivity::drawChrome() {
   textsettings::renderPreview(renderer, previewLayout_, metrics_.previewPadding, metrics_.verticalSpacing,
                               previewBounds, labelBuf);
   renderer.setClipRect(savedX, savedY, savedWidth, savedHeight);
+  if (windows31) {
+    const int tabTop = afterHeader + previewHeight;
+    Windows31Theme::drawWindowFrame(renderer, windows31TextSettingsFrame(renderer, tabTop), tr(STR_TEXT_SETTINGS),
+                                    true);
+  }
 }
 
 void TextSettingsActivity::drawFooter() {
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabelText(), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    if (listCount() > std::max(1, activeNav().visibleRows)) {
+      const int tabTop = afterHeader + previewHeight;
+      const Rect frame = windows31TextSettingsFrame(renderer, tabTop);
+      Windows31Theme::drawScrollArrows(
+          renderer, Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer)));
+    }
+    Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else {
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
 }
 
 void TextSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup_.processRender(renderer, mappedInput)) return;  // picker draws over everything
+  if (optionPopup_.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
+    return;  // picker draws over everything
   UiListActivity::render(std::move(lock));
 }
 

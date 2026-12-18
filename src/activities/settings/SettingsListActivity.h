@@ -22,6 +22,7 @@ class SettingsListActivity final : public UiListActivity {
   void activateIndex(int index) override;
   void onBackButton() override;
   void drawChrome() override;
+  void drawFooter() override;
 
  public:
   explicit SettingsListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,

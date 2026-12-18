@@ -42,16 +42,36 @@
 #include "activities/home/FileBrowserActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
-#include "components/themes/minimal/MinimalBackgroundCache.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
+#include "components/UiAppHost.h"
+#include "components/themes/minimal/MinimalBackgroundCache.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
 
 namespace fui = freeink::ui;
 
 namespace {
+Rect windows31SettingsFrame(const GfxRenderer& renderer) {
+  auto& theme = UITheme::getInstance();
+  const Rect safe = theme.getScreenSafeArea(renderer, true, false);
+  const Rect header = theme.getHeaderRect(renderer, true, false);
+  return Windows31Theme::screenWindowRect(renderer, header.y + header.height, safe.y + safe.height);
+}
+
+Rect windows31SettingsBody(const GfxRenderer& renderer) {
+  const Rect frame = windows31SettingsFrame(renderer);
+  return Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
+}
+
+void setWindowBodyMargin(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const Rect body) {
+  screen.setContentMarginFromScreen(fui::Insets{
+      static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
+      static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
+}
+
 // Shared-list filtering for this board; false drops the row from the device UI
 // (it stays in the shared list for the web settings API).
 SettingsSection sectionFor(const SettingInfo& setting);
@@ -556,9 +576,11 @@ void SettingsActivity::toggleSelectedSetting() {
               }
               const char* const done[] = {tr(STR_OK_BUTTON)};
               optionPopup.showMessage(tr(STR_EEGO_A4_CALIBRATE_DISPLAY),
-                                      median ? tr(STR_DONE) : tr(STR_ERROR_GENERAL_FAILURE), done, 1, 0, nullptr);
+                                      median ? tr(STR_DONE) : tr(STR_ERROR_GENERAL_FAILURE), done, 1, 0, nullptr,
+                                      median ? OptionPopup::MessageIcon::Information : OptionPopup::MessageIcon::Error);
               redrawPopupBackground = true;
-            });
+            },
+            OptionPopup::MessageIcon::Information);
         break;
       }
 #endif
@@ -588,7 +610,8 @@ void SettingsActivity::toggleSelectedSetting() {
             resetUi();
             if (!applied) {
               const char* const errorOptions[] = {tr(STR_OK_BUTTON)};
-              optionPopup.showMessage("", tr(STR_UI_FONT_LOAD_FAILED), errorOptions, 1, 0, nullptr);
+              optionPopup.showMessage("", tr(STR_UI_FONT_LOAD_FAILED), errorOptions, 1, 0, nullptr,
+                                      OptionPopup::MessageIcon::Error);
               redrawPopupBackground = true;
             }
           }
@@ -834,9 +857,14 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
 
 void SettingsActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  const bool windows31 = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
+  if (windows31) {
+    setWindowBodyMargin(screen, renderer, windows31SettingsBody(renderer));
+  } else {
+    // Content below the GUI.drawHeader band, above the button hints.
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
+                                                  static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  }
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   // rowItems_ (label/actionValue) was built by rebuildRowItems(); only the
@@ -851,7 +879,10 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     if (checkbox && (setting.valuePtr || setting.valueGetter)) {
       const bool checked = setting.valuePtr ? SETTINGS.*(setting.valuePtr) != 0 : setting.valueGetter() != 0;
       rowValues_[i].clear();
-      GUI.setCheckboxRow(rowItems_[i], checked);
+      if (windows31)
+        Windows31Theme::setCheckboxRow(rowItems_[i], checked);
+      else
+        GUI.setCheckboxRow(rowItems_[i], checked);
     } else {
       rowValues_[i] = settingValueText(setting);
       rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
@@ -868,8 +899,21 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
   // maxLines also marks smallText as explicit so the list does not replace it with bodyText.
   props.labelText = mappedInput.hasTouch() ? screen.theme().bodyText : screen.theme().smallText;
   props.labelText.maxLines = 2;
+  if (windows31) {
+    props.scrollIndicatorWidth = 6;
+    props.scrollIndicatorInset = 1;
+  }
   syncListViewport(screen, props);
   screen.list(props);
+}
+
+void SettingsActivity::drawChrome() {
+  if (!UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    UiListActivity::drawChrome();
+    return;
+  }
+  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), "");
+  Windows31Theme::drawWindowFrame(renderer, windows31SettingsFrame(renderer), headerTitle(), true);
 }
 
 void SettingsActivity::drawFooter() {
@@ -879,7 +923,14 @@ void SettingsActivity::drawFooter() {
       (settings[selected].type == SettingType::ACTION || settings[selected].nameId == StrId::STR_TIME_TO_SLEEP);
   const auto labels =
       mappedInput.mapLabels(tr(STR_BACK), picker ? tr(STR_SELECT) : tr(STR_TOGGLE), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    if (settings.size() > static_cast<size_t>(std::max(1, nav.visibleRows))) {
+      Windows31Theme::drawScrollArrows(renderer, windows31SettingsBody(renderer));
+    }
+    Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else {
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
 }
 
 void SettingsActivity::render(RenderLock&& lock) {
@@ -888,6 +939,9 @@ void SettingsActivity::render(RenderLock&& lock) {
     drawChrome();
     renderUi();
   }
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
+    return;
   UiListActivity::render(std::move(lock));
 }

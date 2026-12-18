@@ -4,18 +4,24 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalFrontlight.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <HalSystem.h>
 #include <HalTiltSensor.h>
 #include <I18n.h>
 #include <esp_mac.h>
 
+#include <algorithm>
 #include <cstdio>
 
+#include "CrossPointSettings.h"
 #include "FirmwareVersion.h"
 #include "MappedInputManager.h"
 #include "activities/RenderLock.h"
 #include "components/UITheme.h"
+#include "components/UiAppHost.h"
+#include "components/themes/windows31/Windows31Theme.h"
+#include "fontIds.h"
 
 namespace fui = freeink::ui;
 
@@ -41,14 +47,15 @@ enum MenuItem {
 #if FREEINK_DEVICE_EEGO_A4
   ITEM_UID,
 #endif
+  ITEM_FREE_HEAP,
+  ITEM_LARGEST_BLOCK,
   ITEM_ENUM_COUNT,
 };
-static_assert(ITEM_ENUM_COUNT == AboutActivity::ITEM_COUNT, "About rows and ITEM_COUNT differ");
+static_assert(ITEM_ENUM_COUNT == AboutActivity::TOTAL_ITEM_COUNT, "About rows and TOTAL_ITEM_COUNT differ");
 
-// Deliberately hardcoded English, exempt from the tr() rule: support reads
-// these screenshots across every device language, so the labels must be
-// identical on every unit.
-const char* const menuNames[AboutActivity::ITEM_COUNT] = {
+// Existing About labels remain English for consistent support screenshots.
+// Windows 3.1 heap labels are localized separately when that theme is active.
+const char* const menuNames[AboutActivity::TOTAL_ITEM_COUNT] = {
     "Device",
     "Firmware",
     "Chip",
@@ -69,7 +76,22 @@ const char* const menuNames[AboutActivity::ITEM_COUNT] = {
 #if FREEINK_DEVICE_EEGO_A4
     "UID",
 #endif
+    "Free Heap (Default)",
+    "Largest Block (Default)",
 };
+
+Rect windows31AboutFrame(const GfxRenderer& renderer) {
+  auto& theme = UITheme::getInstance();
+  const Rect safe = theme.getScreenSafeArea(renderer, true, false);
+  const Rect header = theme.getHeaderRect(renderer, true, false);
+  return Windows31Theme::screenWindowRect(renderer, header.y + header.height, safe.y + safe.height);
+}
+
+void setWindowBodyMargin(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const Rect body) {
+  screen.setContentMarginFromScreen(fui::Insets{
+      static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
+      static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
+}
 
 // "14.5 GB" / "35 MB": GiB with one decimal, MiB below 1 GiB.
 std::string formatBytes(const uint64_t bytes) {
@@ -136,11 +158,19 @@ AboutActivity::AboutActivity(GfxRenderer& renderer, MappedInputManager& mappedIn
 
 const char* AboutActivity::headerTitle() const { return "About"; }
 
+int AboutActivity::listCount() const {
+  return UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31) ? TOTAL_ITEM_COUNT : ITEM_COUNT;
+}
+
 void AboutActivity::onEnter() {
   UiListActivity::onEnter();
-  for (int i = 0; i < ITEM_COUNT; i++) {
+  for (int i = 0; i < listCount(); i++) {
     rowItems_[i].label = menuNames[i];
     rowItems_[i].actionValue = static_cast<int16_t>(i);
+  }
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    rowItems_[ITEM_FREE_HEAP].label = tr(STR_WIN31_ABOUT_FREE_HEAP);
+    rowItems_[ITEM_LARGEST_BLOCK].label = tr(STR_WIN31_ABOUT_LARGEST_BLOCK);
   }
 
   char buf[32];
@@ -201,26 +231,68 @@ void AboutActivity::onEnter() {
   } else {
     rowValues_[ITEM_SD_USED] = rowValues_[ITEM_SD_FREE] = "Error.";
   }
+
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    const HalMemory::HeapStats heap = HalMemory::getDefaultHeap();
+    snprintf(buf, sizeof(buf), "%lu KiB", static_cast<unsigned long>(heap.freeBytes / 1024U));
+    rowValues_[ITEM_FREE_HEAP] = buf;
+    snprintf(buf, sizeof(buf), "%lu KiB", static_cast<unsigned long>(heap.largestBlockBytes / 1024U));
+    rowValues_[ITEM_LARGEST_BLOCK] = buf;
+  }
 }
 
 void AboutActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  const bool windows31 = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
+  if (windows31) {
+    const Rect frame = windows31AboutFrame(renderer);
+    setWindowBodyMargin(screen, renderer,
+                        Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer)));
+  } else {
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
+                                                  static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  }
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
-  for (int i = 0; i < ITEM_COUNT; i++) {
+  for (int i = 0; i < listCount(); i++) {
     rowItems_[i].value = rowValues_[i].c_str();
   }
 
   fui::ListProps props;
   props.items = rowItems_;
-  props.count = ITEM_COUNT;
+  props.count = static_cast<uint16_t>(listCount());
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 1;
+  if (windows31) {
+    props.scrollIndicatorWidth = 6;
+    props.scrollIndicatorInset = 1;
+  }
   syncListViewport(screen, props);
   screen.list(props);
+}
+
+void AboutActivity::drawChrome() {
+  if (!UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    UiListActivity::drawChrome();
+    return;
+  }
+  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), "");
+  Windows31Theme::drawWindowFrame(renderer, windows31AboutFrame(renderer), tr(STR_WIN31_ABOUT_WINDOWS), true);
+}
+
+void AboutActivity::drawFooter() {
+  if (!UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    UiListActivity::drawFooter();
+    return;
+  }
+  if (listCount() > std::max(1, nav.visibleRows)) {
+    Windows31Theme::drawScrollArrows(
+        renderer,
+        Windows31Theme::windowBodyRect(windows31AboutFrame(renderer), Windows31Theme::windowTitleBarHeight(renderer)));
+  }
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
