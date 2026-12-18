@@ -8,6 +8,8 @@
 #include "activities/Activity.h"
 #include "network/CrossPointWebServer.h"
 
+struct Rect;
+
 // Web server activity states
 enum class WebServerActivityState {
   MODE_SELECTION,  // Choosing between Join Network and Create Hotspot
@@ -59,7 +61,7 @@ class CrossPointWebServerActivity final : public Activity {
   // Cached signal-strength bracket (0..4) for the WiFi indicator.
   int lastWifiBars = 0;
 
-  void renderServerRunning() const;
+  void renderServerRunning(const Rect* windowBody = nullptr) const;
   void renderWifiIndicator(int subHeaderTop) const;
 
   void onNetworkModeSelected(NetworkMode mode);

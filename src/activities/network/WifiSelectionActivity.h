@@ -116,6 +116,7 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   static void onPromptEvent(const freeink::ui::ActionEvent& event, void* user);
   void buildListScreen(UiScreen& screen);
   void buildPromptDialog(UiScreen& screen);
+  void drawNetworkButtonHints(const char* btn1, const char* btn2, const char* btn3, const char* btn4) const;
 
   void renderNetworkList(const Rect* screen, const ThemeMetrics* metrics);
   void renderPasswordEntry(const Rect* screen, const ThemeMetrics* metrics) const;

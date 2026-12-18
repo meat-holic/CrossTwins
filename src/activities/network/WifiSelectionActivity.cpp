@@ -15,6 +15,7 @@
 #include "WifiCredentialStore.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
 
@@ -24,6 +25,21 @@ namespace {
 constexpr fui::ActionId ACTION_ROW = 1;
 constexpr fui::ActionId ACTION_SCAN = 2;
 constexpr fui::ActionId ACTION_PROMPT = 3;
+
+Rect windows31WifiFrame(const GfxRenderer& renderer) {
+  auto& theme = UITheme::getInstance();
+  const Rect safe = theme.getScreenSafeArea(renderer, true, false);
+  const auto& metrics = theme.getMetrics();
+  const int top = safe.y + metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight;
+  return Windows31Theme::screenWindowRect(renderer, top, safe.y + safe.height);
+}
+
+fui::Insets windows31BodyInsets(const GfxRenderer& renderer, const Rect body, const int bottomReserve = 0) {
+  return fui::Insets{static_cast<int16_t>(body.y),
+                     static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
+                     static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height + bottomReserve),
+                     static_cast<int16_t>(body.x)};
+}
 }  // namespace
 
 WifiSelectionActivity::WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -849,6 +865,7 @@ void WifiSelectionActivity::render(RenderLock&&) {
   auto& theme = UITheme::getInstance();
   auto metrics = theme.getMetrics();
   Rect screen = theme.getScreenSafeArea(renderer, true, false);
+  const bool windows31 = Windows31Theme::isActive();
 
   // Draw header
   // STR_NETWORKS_FOUND is ~37 bytes once the Arabic translation is substituted,
@@ -859,10 +876,18 @@ void WifiSelectionActivity::render(RenderLock&&) {
   // full-width rect at metrics.topPadding that every other caller uses; the
   // safe-area `screen` would inset it twice.
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight},
-                 tr(STR_WIFI_NETWORKS), countStr);
+                 windows31 ? "" : tr(STR_WIFI_NETWORKS), countStr);
   GUI.drawSubHeader(renderer,
                     Rect{screen.x, metrics.topPadding + metrics.headerHeight, screen.width, metrics.tabBarHeight},
                     cachedMacAddress.c_str());
+  if (windows31) {
+    const auto frame = windows31WifiFrame(renderer);
+    const char* frameTitle = tr(STR_WIFI_NETWORKS);
+    if (state == WifiSelectionState::SAVE_PROMPT) frameTitle = tr(STR_CONNECTED);
+    if (state == WifiSelectionState::FORGET_PROMPT) frameTitle = tr(STR_FORGET_NETWORK);
+    Windows31Theme::drawWindowFrame(renderer, frame, frameTitle, true);
+    screen = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
+  }
 
   switch (state) {
     case WifiSelectionState::AUTO_CONNECTING:
@@ -890,7 +915,7 @@ void WifiSelectionActivity::render(RenderLock&&) {
       const auto labels =
           mappedInput.mapLabels(state == WifiSelectionState::SAVE_PROMPT ? tr(STR_CANCEL) : tr(STR_BACK),
                                 tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
-      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+      drawNetworkButtonHints(labels.btn1, labels.btn2, labels.btn3, labels.btn4);
       break;
     }
     case WifiSelectionState::CONNECTION_FAILED:
@@ -908,13 +933,20 @@ void WifiSelectionActivity::listScreen(UiScreen& screen, void* user) {
 void WifiSelectionActivity::buildListScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  // Content below the header + MAC sub-band, above the legend line.
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight +
-                           metrics.verticalSpacing),
-      static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
-      static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height) + metrics.verticalSpacing * 2),
-      static_cast<int16_t>(safe.x)});
+  if (Windows31Theme::isActive()) {
+    const auto frame = windows31WifiFrame(renderer);
+    const auto body = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
+    const int helpReserve = state == WifiSelectionState::NETWORK_LIST ? metrics.contentSidePadding + 18 : 0;
+    screen.setContentMarginFromScreen(windows31BodyInsets(renderer, body, helpReserve));
+  } else {
+    // Content below the header + MAC sub-band, above the legend line.
+    screen.setContentMarginFromScreen(fui::Insets{
+        static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight +
+                             metrics.verticalSpacing),
+        static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
+        static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height) + metrics.verticalSpacing * 2),
+        static_cast<int16_t>(safe.x)});
+  }
 
   if (state == WifiSelectionState::SAVE_PROMPT || state == WifiSelectionState::FORGET_PROMPT) {
     buildPromptDialog(screen);
@@ -1009,6 +1041,14 @@ void WifiSelectionActivity::buildPromptDialog(UiScreen& screen) {
   props.styles.focused = props.styles.normal;
   props.styles.active = props.styles.normal;
   props.styles.disabled = props.styles.normal;
+  if (Windows31Theme::isActive()) {
+    props.styles.normal.radius = 0;
+    props.styles.normal.borderWidth = 1;
+    props.styles.selected = props.styles.normal;
+    props.styles.focused = props.styles.normal;
+    props.styles.active = props.styles.normal;
+    props.styles.disabled = props.styles.normal;
+  }
 
   const fui::Rect body = screen.body();
   int16_t width = static_cast<int16_t>(renderer.getScreenWidth() * 3 / 4);
@@ -1035,7 +1075,16 @@ void WifiSelectionActivity::renderNetworkList(const Rect* screen, const ThemeMet
   const char* forgetLabel = hasSavedPassword ? tr(STR_FORGET_BUTTON) : "";
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_CONNECT), forgetLabel, tr(STR_RETRY));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  drawNetworkButtonHints(labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+}
+
+void WifiSelectionActivity::drawNetworkButtonHints(const char* btn1, const char* btn2, const char* btn3,
+                                                   const char* btn4) const {
+  if (Windows31Theme::isActive()) {
+    Windows31Theme::drawWindows31ButtonHints(renderer, btn1, btn2, btn3, btn4);
+  } else {
+    GUI.drawButtonHints(renderer, btn1, btn2, btn3, btn4);
+  }
 }
 
 void WifiSelectionActivity::renderConnecting(const Rect* screen, const ThemeMetrics* metrics) const {
@@ -1051,7 +1100,7 @@ void WifiSelectionActivity::renderConnecting(const Rect* screen, const ThemeMetr
     UITheme::drawCenteredWrappedText(renderer, statusBounds, UI_10_FONT_ID, statusText, MAX_STATUS_LINES);
     if (autoConnecting) {
       const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), tr(STR_SHOW_NETWORKS), "", "");
-      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+      drawNetworkButtonHints(labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     }
   } else {
     const char* statusText = autoConnecting ? tr(STR_CONNECTING_SAVED_WIFI) : tr(STR_CONNECTING);
@@ -1064,7 +1113,7 @@ void WifiSelectionActivity::renderConnecting(const Rect* screen, const ThemeMetr
     UITheme::drawCenteredText(renderer, *screen, UI_10_FONT_ID, top, ssidInfo.c_str());
     if (autoConnecting) {
       const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), tr(STR_SHOW_NETWORKS), "", "");
-      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+      drawNetworkButtonHints(labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     }
   }
 }
@@ -1085,7 +1134,7 @@ void WifiSelectionActivity::renderConnected(const Rect* screen, const ThemeMetri
 
   // Use centralized button hints
   const auto labels = mappedInput.mapLabels("", tr(STR_DONE), "", "");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  drawNetworkButtonHints(labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
 
 void WifiSelectionActivity::renderConnectionFailed(const Rect* screen, const ThemeMetrics* metrics) const {
@@ -1098,7 +1147,7 @@ void WifiSelectionActivity::renderConnectionFailed(const Rect* screen, const The
 
   // Use centralized button hints
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_DONE), "", "");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  drawNetworkButtonHints(labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
 
 void WifiSelectionActivity::onComplete(const bool connected) {

@@ -5,15 +5,26 @@
 #include <I18n.h>
 #include <WiFi.h>
 
+#include <algorithm>
+
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "WifiSelectionActivity.h"
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 #include "util/TaskWatchdog.h"
 
 namespace {
 constexpr const char* HOSTNAME = "crosspoint";
+
+Rect calibreWindowFrame(const GfxRenderer& renderer, const bool hasSubHeader) {
+  auto& theme = UITheme::getInstance();
+  const Rect safe = theme.getScreenSafeArea(renderer, true, false);
+  const auto& metrics = theme.getMetrics();
+  const int top = safe.y + metrics.topPadding + metrics.headerHeight + (hasSubHeader ? metrics.tabBarHeight : 0);
+  return Windows31Theme::screenWindowRect(renderer, top, safe.y + safe.height);
+}
 }  // namespace
 
 void CalibreConnectActivity::onEnter() {
@@ -172,73 +183,114 @@ void CalibreConnectActivity::render(RenderLock&&) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
+  const bool windows31 = Windows31Theme::isActive();
 
   const bool statusOnly = state == CalibreConnectState::SERVER_RUNNING && serverScreenVisit == activityManager.visit();
+  Rect frame{};
+  Rect body{};
+  if (windows31) {
+    frame = calibreWindowFrame(renderer, state == CalibreConnectState::SERVER_RUNNING);
+    body = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
+  }
   if (!statusOnly) {
     renderer.clearScreen();
-    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CALIBRE_WIRELESS));
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
+                   windows31 ? "" : tr(STR_CALIBRE_WIRELESS));
+    if (windows31 && state == CalibreConnectState::SERVER_RUNNING) {
+      GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
+                        connectedSSID.c_str(), (std::string(tr(STR_IP_ADDRESS_PREFIX)) + connectedIP).c_str());
+    }
+    if (windows31) {
+      const char* title = tr(STR_CALIBRE_WIRELESS);
+      if (state == CalibreConnectState::ERROR) title = tr(STR_CONNECTION_FAILED);
+      Windows31Theme::drawWindowFrame(renderer, frame, title, true);
+    }
   }
   const auto height = renderer.getLineHeight(UI_10_FONT_ID);
-  const auto top = (pageHeight - height) / 2;
+  const auto top = windows31 ? body.y + std::max(0, (body.height - height) / 2) : (pageHeight - height) / 2;
 
   if (state == CalibreConnectState::SERVER_STARTING) {
-    renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CALIBRE_STARTING));
+    if (windows31) {
+      UITheme::drawCenteredWrappedText(renderer, body, UI_12_FONT_ID, tr(STR_CALIBRE_STARTING), 2);
+    } else {
+      renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CALIBRE_STARTING));
+    }
   } else if (state == CalibreConnectState::ERROR) {
-    renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CONNECTION_FAILED), true, EpdFontFamily::BOLD);
+    if (windows31) {
+      UITheme::drawCenteredWrappedText(renderer, body, UI_12_FONT_ID, tr(STR_CONNECTION_FAILED), 2, true,
+                                       EpdFontFamily::BOLD);
+    } else {
+      renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CONNECTION_FAILED), true, EpdFontFamily::BOLD);
+    }
   } else if (state == CalibreConnectState::SERVER_RUNNING) {
+    const auto oldClip = renderer.getClipRect();
+    if (windows31) renderer.setClipRect(body.x, body.y, body.width, body.height);
     const int headingHeight = renderer.getTextHeight(UI_12_FONT_ID) + metrics.verticalSpacing * 2;
-    const int setupY = metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing * 4;
+    const int setupY =
+        windows31 ? body.y + metrics.verticalSpacing * 2
+                  : metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing * 4;
     const int instructionsY = setupY + headingHeight;
     const int statusY = instructionsY + height * 3 + metrics.verticalSpacing * 4;
     const int statusTop = statusY + headingHeight;
-    int y = statusTop;
+    const int statusBottom = windows31 ? body.y + body.height : pageHeight;
+    const int textX = windows31 ? body.x + metrics.contentSidePadding : metrics.contentSidePadding;
+    const int contentWidth = windows31 ? std::max(0, body.width - metrics.contentSidePadding * 2)
+                                       : pageWidth - metrics.contentSidePadding * 2;
+    int y = std::min(statusTop, statusBottom);
     if (statusOnly) {
-      renderer.fillRect(0, statusTop, pageWidth, pageHeight - statusTop, false);
+      if (statusBottom > statusTop) {
+        renderer.fillRect(windows31 ? body.x : 0, statusTop, windows31 ? body.width : pageWidth,
+                          statusBottom - statusTop, false);
+      }
     } else {
-      GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
-                        connectedSSID.c_str(), (std::string(tr(STR_IP_ADDRESS_PREFIX)) + connectedIP).c_str());
+      if (!windows31) {
+        GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
+                          connectedSSID.c_str(), (std::string(tr(STR_IP_ADDRESS_PREFIX)) + connectedIP).c_str());
+      }
 
-      renderer.drawText(UI_12_FONT_ID, metrics.contentSidePadding, setupY, tr(STR_CALIBRE_SETUP), true,
-                        EpdFontFamily::BOLD);
+      renderer.drawText(UI_12_FONT_ID, textX, setupY, tr(STR_CALIBRE_SETUP), true, EpdFontFamily::BOLD);
 
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY, tr(STR_CALIBRE_INSTRUCTION_1));
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height,
-                        tr(STR_CALIBRE_INSTRUCTION_2));
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height * 2,
-                        tr(STR_CALIBRE_INSTRUCTION_3));
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height * 3,
-                        tr(STR_CALIBRE_INSTRUCTION_4));
+      renderer.drawText(SMALL_FONT_ID, textX, instructionsY, tr(STR_CALIBRE_INSTRUCTION_1));
+      renderer.drawText(SMALL_FONT_ID, textX, instructionsY + height, tr(STR_CALIBRE_INSTRUCTION_2));
+      renderer.drawText(SMALL_FONT_ID, textX, instructionsY + height * 2, tr(STR_CALIBRE_INSTRUCTION_3));
+      renderer.drawText(SMALL_FONT_ID, textX, instructionsY + height * 3, tr(STR_CALIBRE_INSTRUCTION_4));
 
-      renderer.drawText(UI_12_FONT_ID, metrics.contentSidePadding, statusY, tr(STR_CALIBRE_STATUS), true,
-                        EpdFontFamily::BOLD);
+      renderer.drawText(UI_12_FONT_ID, textX, statusY, tr(STR_CALIBRE_STATUS), true, EpdFontFamily::BOLD);
     }
 
     if (lastProgressTotal > 0 && lastProgressReceived <= lastProgressTotal) {
       std::string label = tr(STR_CALIBRE_RECEIVING);
       if (!currentUploadName.empty()) {
         label += ": " + currentUploadName;
-        label = renderer.truncatedText(SMALL_FONT_ID, label.c_str(), pageWidth - metrics.contentSidePadding * 2,
-                                       EpdFontFamily::REGULAR);
+        label = renderer.truncatedText(SMALL_FONT_ID, label.c_str(), contentWidth, EpdFontFamily::REGULAR);
       }
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y, label.c_str());
+      renderer.drawText(SMALL_FONT_ID, textX, y, label.c_str());
       GUI.drawProgressBar(renderer,
-                          Rect{metrics.contentSidePadding, y + height + metrics.verticalSpacing,
-                               pageWidth - metrics.contentSidePadding * 2, metrics.progressBarHeight},
+                          Rect{textX, y + height + metrics.verticalSpacing, contentWidth, metrics.progressBarHeight},
                           lastProgressReceived, lastProgressTotal);
       y += height + metrics.verticalSpacing * 2 + metrics.progressBarHeight;
     }
 
     if (lastCompleteAt > 0 && (millis() - lastCompleteAt) < 6000) {
       std::string msg = std::string(tr(STR_CALIBRE_RECEIVED)) + lastCompleteName;
-      msg = renderer.truncatedText(SMALL_FONT_ID, msg.c_str(), pageWidth - metrics.contentSidePadding * 2,
-                                   EpdFontFamily::REGULAR);
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y, msg.c_str());
+      msg = renderer.truncatedText(SMALL_FONT_ID, msg.c_str(), contentWidth, EpdFontFamily::REGULAR);
+      renderer.drawText(SMALL_FONT_ID, textX, y, msg.c_str());
     }
 
+    if (windows31) renderer.setClipRect(oldClip[0], oldClip[1], oldClip[2], oldClip[3]);
     const auto labels = mappedInput.mapLabels(tr(STR_EXIT), "", "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    if (windows31) {
+      if (!statusOnly)
+        Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    } else {
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    }
     if (statusOnly) {
-      renderer.displayWindow(0, statusTop, pageWidth, pageHeight - statusTop);
+      if (windows31) {
+        if (statusBottom > statusTop) renderer.displayWindow(body.x, statusTop, body.width, statusBottom - statusTop);
+      } else {
+        renderer.displayWindow(0, statusTop, pageWidth, pageHeight - statusTop);
+      }
       return;
     }
   }

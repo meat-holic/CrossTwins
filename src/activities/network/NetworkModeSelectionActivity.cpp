@@ -8,6 +8,8 @@
 #include "OpdsServerStore.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "components/UiAppHost.h"
+#include "components/themes/windows31/Windows31Theme.h"
 
 namespace fui = freeink::ui;
 
@@ -29,6 +31,19 @@ constexpr ModeRow MODE_ROWS[] = {
 #endif
 };
 static_assert(sizeof(MODE_ROWS) / sizeof(MODE_ROWS[0]) == NetworkModeSelectionActivity::MAX_ITEM_COUNT);
+
+Rect windows31NetworkModeFrame(const GfxRenderer& renderer) {
+  auto& theme = UITheme::getInstance();
+  const Rect safe = theme.getScreenSafeArea(renderer, true, false);
+  const Rect header = theme.getHeaderRect(renderer, true, false);
+  return Windows31Theme::screenWindowRect(renderer, header.y + header.height, safe.y + safe.height);
+}
+
+void setWindowBodyMargin(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const Rect body) {
+  screen.setContentMarginFromScreen(fui::Insets{
+      static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
+      static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
+}
 }  // namespace
 
 NetworkModeSelectionActivity::NetworkModeSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -43,7 +58,7 @@ NetworkModeSelectionActivity::NetworkModeSelectionActivity(GfxRenderer& renderer
     fui::ListItem item;
     item.label = I18N.get(row.label);
     item.subtitle = I18N.get(row.desc);
-    item.icon = listIconFor(row.icon, 32);  // subtitle rows carry the larger icon
+    item.icon = Windows31Theme::isActive() ? Windows31Theme::iconBitmap(row.icon) : listIconFor(row.icon, 32);
     item.actionValue = static_cast<int16_t>(rowCount_);
     rowModes_[rowCount_] = row.mode;
     rowItems_[rowCount_++] = item;
@@ -65,9 +80,15 @@ void NetworkModeSelectionActivity::activateIndex(const int index) {
 
 void NetworkModeSelectionActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  if (Windows31Theme::isActive()) {
+    const Rect frame = windows31NetworkModeFrame(renderer);
+    setWindowBodyMargin(screen, renderer,
+                        Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer)));
+  } else {
+    // Content below the GUI.drawHeader band, above the button hints.
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
+                                                  static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  }
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   // rowItems_ was built once in the constructor and is reused here on every
@@ -81,6 +102,24 @@ void NetworkModeSelectionActivity::buildScreen(UiScreen& screen) {
   props.subtitleText.maxLines = 2;
   syncListViewport(screen, props);
   screen.list(props);
+}
+
+void NetworkModeSelectionActivity::drawChrome() {
+  if (!Windows31Theme::isActive()) {
+    UiListActivity::drawChrome();
+    return;
+  }
+  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), "");
+  Windows31Theme::drawWindowFrame(renderer, windows31NetworkModeFrame(renderer), tr(STR_FILE_TRANSFER), true);
+}
+
+void NetworkModeSelectionActivity::drawFooter() {
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  if (Windows31Theme::isActive()) {
+    Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else {
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
 }
 
 void NetworkModeSelectionActivity::onModeSelected(NetworkMode mode) {

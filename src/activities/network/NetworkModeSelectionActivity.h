@@ -36,6 +36,8 @@ class NetworkModeSelectionActivity final : public UiListActivity {
  private:
   int listCount() const override;
   void buildScreen(UiScreen& screen) override;
+  void drawChrome() override;
+  void drawFooter() override;
   void activateIndex(int index) override;
   void onBackButton() override { onCancel(); }
   const char* headerTitle() const override;
