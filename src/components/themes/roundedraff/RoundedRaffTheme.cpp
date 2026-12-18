@@ -189,7 +189,12 @@ void RoundedRaffTheme::drawButtonMenuRowWithStyle(const GfxRenderer& renderer, c
   if (appearance == home_menu::Appearance::ROUNDED_CARDS) {
     renderer.fillRoundedRect(rowX, rowY, rowWidth, rowHeight, kMenuRadius, selected ? Color::Black : Color::White);
   } else {
-    renderer.fillRect(rowX, rowY, rowWidth, rowHeight, selected);
+    // Text chips retain their white base, including the rounded selection corners.
+    // Repainting the whole chip restores the same pixels on partial selection moves.
+    renderer.fillRect(rowX, rowY, rowWidth, rowHeight, false);
+    if (selected) {
+      renderer.fillRoundedRect(rowX, rowY, rowWidth, rowHeight, 12, Color::Black);
+    }
   }
 
   const int textLineHeight = renderer.getLineHeight(kTitleFontId);
