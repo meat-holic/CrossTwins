@@ -260,6 +260,24 @@ class Windows31ScreenOptInTest(unittest.TestCase):
         self.assertEqual(selection_branch.count("renderer.displayBuffer(HalDisplay::FAST_REFRESH)"), 1)
         self.assertNotIn("displayBuffer(HalDisplay::FULL_REFRESH)", selection_branch)
 
+    def test_windows31_home_window_titles_restore_parent_clip_before_redraw(self):
+        theme = self.read("src/components/themes/windows31/Windows31Theme.cpp")
+        partial = self.function_body(theme, "bool Windows31Theme::redrawHomeSelection(")
+        title = self.function_body(theme, "void drawWindowTitleBarInternal(")
+        clip_restore = "renderer.setClipRect(previousClip[0], previousClip[1], previousClip[2], previousClip[3]);"
+        title_redraw = partial.index("drawWindowTitleBarInternal(renderer, rect, layout.titleBarHeight")
+
+        self.assertLess(partial.index(clip_restore), title_redraw)
+        self.assertIn("if (previousRecent != selectedRecent)", partial)
+        self.assertIn("if (previousMenu != selectedMenu)", partial)
+        self.assertIn("tr(STR_WIN31_RECENT_DOCUMENTS), selectedRecent", partial)
+        self.assertIn("tr(STR_WIN31_PROGRAM_MANAGER), selectedMenu", partial)
+        self.assertIn("renderer.fillRect(titleX, titleY, titleWidth, titleHeight, active)", title)
+        self.assertIn("renderer.drawText(fontId, textLeft, titleY + (titleHeight - textHeight) / 2, title, !active)",
+                      title)
+        self.assertIn("renderer.fillRect(systemX, controlY, controlSize, controlSize, false)", title)
+        self.assertIn("const bool controlText = true", title)
+
     def test_windows31_home_cursor_uses_the_rasterized_one_pixel_halo(self):
         theme = self.read("src/components/themes/windows31/Windows31Theme.cpp")
         cursor = self.function_body(theme, "void drawCursor(")

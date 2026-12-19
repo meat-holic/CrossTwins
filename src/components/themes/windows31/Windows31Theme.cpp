@@ -614,6 +614,9 @@ bool Windows31Theme::redrawHomeSelection(GfxRenderer& renderer, const windows31_
                       Rect{layout.cursor.x, layout.cursor.y, layout.cursor.width, layout.cursor.height});
   }
 
+  if (previousRecent != selectedRecent || previousMenu != selectedMenu) {
+    renderer.setClipRect(previousClip[0], previousClip[1], previousClip[2], previousClip[3]);
+  }
   if (previousRecent != selectedRecent) {
     const Rect rect{layout.recentWindow.x, layout.recentWindow.y, layout.recentWindow.width,
                     layout.recentWindow.height};
