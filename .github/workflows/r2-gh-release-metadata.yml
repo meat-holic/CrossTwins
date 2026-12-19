@@ -1,0 +1,259 @@
+name: R2 Clean Release Metadata Diagnostic
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  gh-release-metadata:
+    name: Clean X3/X4 gh_release metadata check
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      EXPECTED_SOURCE_SHA: "554699952c74bfa8537c86477eb81c878dc04534"
+      EXPECTED_SDK_SHA: "f588436f25c226d4d9e9de53ab042d1871a885ac"
+      EXPECTED_RELEASE_VERSION: "2.1.0"
+      EXPECTED_PROJECT_NAME: "CrossTwins-2.1.0-rc"
+      EXPECTED_IDF_VERSION: "5.5.5"
+      EXPECTED_APP_SLOT_SIZE: "0x640000"
+
+    steps:
+      - name: Check out the release candidate
+        uses: actions/checkout@v6
+        with:
+          ref: 554699952c74bfa8537c86477eb81c878dc04534
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Verify source, SDK, and stable version
+        run: |
+          set -euo pipefail
+          actual_sha="$(git rev-parse HEAD)"
+          test "$actual_sha" = "$EXPECTED_SOURCE_SHA"
+
+          git submodule status --recursive
+          sdk_sha="$(git -C freeink-sdk rev-parse HEAD)"
+          gitlink_sha="$(git ls-tree "$actual_sha" freeink-sdk | awk '{print $3}')"
+          test "$sdk_sha" = "$EXPECTED_SDK_SHA"
+          test "$gitlink_sha" = "$EXPECTED_SDK_SHA"
+
+          configured_version="$(sed -n 's/^version = //p' platformio.ini | head -n1)"
+          test "$configured_version" = "$EXPECTED_RELEASE_VERSION"
+
+          mkdir -p diagnostics
+          echo "Workflow ref: $GITHUB_REF" | tee diagnostics/source-contract.txt
+          echo "Workflow commit: $GITHUB_SHA" | tee -a diagnostics/source-contract.txt
+          python3 - <<'PY' | tee diagnostics/gh-release-version-source.txt
+          from pathlib import Path
+          import re
+
+          config = Path("platformio.ini").read_text(encoding="utf-8")
+          match = re.search(r"(?ms)^\[env:gh_release\]\s*(.*?)(?=^\[|\Z)", config)
+          if not match or "CROSSPOINT_VERSION" not in match.group(1) or "${crosspoint.version}" not in match.group(1):
+              raise SystemExit("gh_release does not take CROSSPOINT_VERSION from [crosspoint].version")
+          print("gh_release CROSSPOINT_VERSION source: [crosspoint].version")
+          print("Effective release version: 2.1.0")
+          PY
+
+          {
+            echo "Source commit: $actual_sha"
+            echo "SDK gitlink: $gitlink_sha"
+            echo "SDK checkout: $sdk_sha"
+            echo "Configured stable version: $configured_version"
+            echo "Expected ESP project name: $EXPECTED_PROJECT_NAME"
+            echo "Expected ESP-IDF: $EXPECTED_IDF_VERSION"
+            echo "App slot size: $EXPECTED_APP_SLOT_SIZE bytes"
+          } | tee -a diagnostics/source-contract.txt
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - name: Install the official PlatformIO toolchain
+        run: |
+          set -euo pipefail
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
+            "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" \
+            "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
+            "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+
+          python --version
+          uv --version
+          pio --version
+
+      - name: Install the release profile and pin its nested core
+        run: |
+          set -euo pipefail
+          pio pkg install -e gh_release
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          ~/.platformio/penv/bin/pio --version
+
+          python3 - <<'PY' | tee diagnostics/toolchain.txt
+          import json
+          from pathlib import Path
+          import subprocess
+
+          print("PlatformIO Core:", subprocess.check_output(["pio", "--version"], text=True).strip())
+          print("Nested PlatformIO Core:", subprocess.check_output(
+              [str(Path.home() / ".platformio/penv/bin/pio"), "--version"], text=True
+          ).strip())
+          print("Platform metadata:")
+          candidates = list((Path.home() / ".platformio/platforms").glob("*/platform.json"))
+          if not candidates:
+              raise SystemExit("PlatformIO platform.json was not installed")
+          for path in candidates:
+              data = json.loads(path.read_text(encoding="utf-8"))
+              print(path)
+              print(json.dumps({
+                  "name": data.get("name"),
+                  "version": data.get("version"),
+                  "frameworks": data.get("frameworks"),
+                  "packages": data.get("packages"),
+              }, indent=2, sort_keys=True))
+          PY
+
+      - name: Build the official stable X3/X4 profile
+        env:
+          RELEASE_VERSION: "2.1.0"
+          FREEINK_LCP_RELEASE_KEY: ${{ secrets.FREEINK_LCP_RELEASE_KEY }}
+        run: |
+          set -euo pipefail
+          build_flags="-DCROSSTWINS_USE_BUILD_VERSION=1"
+          if [[ -n "$FREEINK_LCP_RELEASE_KEY" ]]; then
+            build_flags="$build_flags -DFREEINK_LCP_RELEASE_KEY=\\\"$FREEINK_LCP_RELEASE_KEY\\\""
+          fi
+          CROSSPOINT_RELEASE_VERSION="$RELEASE_VERSION" PLATFORMIO_BUILD_FLAGS="$build_flags" \
+            pio run -e gh_release -j1 2>&1 | tee diagnostics/pio-build.log
+
+      - name: Inspect and validate the firmware image
+        run: |
+          set -euo pipefail
+          firmware=".pio/build/gh_release/firmware.bin"
+          esptool_path="$HOME/.platformio/packages/tool-esptoolpy/esptool.py"
+          test -f "$firmware"
+          test -f "$esptool_path"
+          ~/.platformio/penv/bin/python "$esptool_path" --chip esp32c3 image-info "$firmware" \
+            2>&1 | tee diagnostics/image-info.txt
+
+          EXPECTED_RELEASE_VERSION="$EXPECTED_RELEASE_VERSION" \
+          EXPECTED_PROJECT_NAME="$EXPECTED_PROJECT_NAME" \
+          EXPECTED_IDF_VERSION="$EXPECTED_IDF_VERSION" \
+          EXPECTED_APP_SLOT_SIZE="$EXPECTED_APP_SLOT_SIZE" \
+          python3 - <<'PY' | tee diagnostics/verification.txt
+          from datetime import datetime, timedelta
+          from hashlib import sha256
+          import os
+          from pathlib import Path
+          import re
+
+          firmware_path = Path(".pio/build/gh_release/firmware.bin")
+          image_info = Path("diagnostics/image-info.txt").read_text(encoding="utf-8")
+          firmware = firmware_path.read_bytes()
+
+          def field(name):
+              match = re.search(rf"^{re.escape(name)}:\s*(.*?)\s*$", image_info, re.MULTILINE)
+              if not match:
+                  raise SystemExit(f"Missing image-info field: {name}")
+              return match.group(1)
+
+          project_name = field("Project name")
+          app_version = field("App version")
+          compile_time = field("Compile time")
+          idf_version = field("ESP-IDF")
+          checksum = field("Checksum")
+          validation_hash = field("Validation hash")
+          failures = []
+
+          print("Project name:", project_name)
+          print("App version:", app_version)
+          print("Compile time:", compile_time)
+          print("ESP-IDF:", idf_version)
+          print("Checksum:", checksum)
+          print("Validation hash:", validation_hash)
+
+          if project_name != os.environ["EXPECTED_PROJECT_NAME"]:
+              failures.append(f"Unexpected ESP project name: {project_name}")
+          if app_version != os.environ["EXPECTED_RELEASE_VERSION"]:
+              failures.append(f"Unexpected ESP app version: {app_version}")
+          if idf_version != os.environ["EXPECTED_IDF_VERSION"]:
+              failures.append(f"Unexpected ESP-IDF: {idf_version}")
+
+          built_at = datetime.strptime(compile_time, "%b %d %Y %H:%M:%S")
+          now = datetime.now()
+          if built_at < now - timedelta(hours=24) or built_at > now + timedelta(minutes=5):
+              failures.append(f"Compile time is stale or in the future: {compile_time}")
+
+          if not checksum.endswith("(valid)"):
+              failures.append(f"ESP image checksum is not valid: {checksum}")
+          if not validation_hash.endswith("(valid)"):
+              failures.append(f"ESP validation hash is not valid: {validation_hash}")
+
+          slot_size = int(os.environ["EXPECTED_APP_SLOT_SIZE"], 0)
+          image_size = len(firmware)
+          if image_size > slot_size:
+              failures.append(f"Image {image_size} exceeds app slot {slot_size}")
+
+          runtime_version = b"CrossTwins " + os.environ["EXPECTED_RELEASE_VERSION"].encode()
+          runtime_version_present = runtime_version in firmware
+          print("Runtime version marker:", "present" if runtime_version_present else "missing")
+          if not runtime_version_present:
+              failures.append("Expected runtime version string is absent from firmware.bin")
+
+          ota_source = Path("src/network/OtaUpdater.cpp").read_text(encoding="utf-8")
+          firmware_version_source = Path("src/FirmwareVersion.h").read_text(encoding="utf-8")
+          ota_uses_macro = "release_version::isNewer(latestVersion, CROSSPOINT_VERSION)" in ota_source
+          display_uses_macro = '"CrossTwins " CROSSPOINT_VERSION' in firmware_version_source
+          print("OTA comparison uses CROSSPOINT_VERSION:", ota_uses_macro)
+          print("Runtime display uses CROSSPOINT_VERSION:", display_uses_macro)
+          if not ota_uses_macro:
+              failures.append("OTA comparison no longer uses CROSSPOINT_VERSION")
+          if not display_uses_macro:
+              failures.append("Runtime version display no longer uses CROSSPOINT_VERSION")
+          print("Configured gh_release input: 2.1.0")
+
+          markers = (
+              b"CrossPoint-reading-guidelines-b",
+              b"2.1.0rc-32-g68d2bc00-dirty",
+              b"v2.0.0-rev.2-dirty",
+          )
+          print("Raw binary marker scan (separate from parsed descriptor fields):")
+          for marker in markers:
+              offsets = []
+              start = 0
+              while True:
+                  offset = firmware.find(marker, start)
+                  if offset < 0:
+                      break
+                  offsets.append(offset)
+                  start = offset + 1
+              print(marker.decode(), "offsets:", offsets)
+
+          print("Firmware size:", image_size)
+          print("App slot size:", slot_size)
+          print("App slot remaining:", slot_size - image_size)
+          print("Firmware SHA-256:", sha256(firmware).hexdigest().upper())
+          if failures:
+              print("FAILED CHECKS:")
+              for failure in failures:
+                  print("-", failure)
+              raise SystemExit(1)
+          PY
+
+      - name: Upload diagnostic results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: r2-gh-release-metadata-${{ github.run_id }}
+          path: diagnostics/
+          if-no-files-found: warn
+          retention-days: 7
