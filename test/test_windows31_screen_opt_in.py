@@ -47,8 +47,24 @@ class Windows31ScreenOptInTest(unittest.TestCase):
         self.assertIn("safe.y + safe.height - WINDOW_SHADOW_EXTENT", source)
         self.assertIn("std::clamp(topEdge, safe.y, safeBottom)", source)
         self.assertIn("std::clamp(bottomEdge, top, safeBottom)", source)
-        self.assertIn("windowRect.y + titleBarHeight + 4", source)
-        self.assertIn("windowRect.height - titleBarHeight - 7", source)
+        self.assertIn("windows31_home::windowBodyRect(", source)
+        layout = self.read("src/components/themes/windows31/Windows31HomeLayout.h")
+        self.assertIn("WINDOW_BODY_TOP_INSET", layout)
+        self.assertIn("WINDOW_BODY_BOTTOM_INSET", layout)
+
+    def test_screen_body_margins_share_the_same_pure_conversion(self):
+        paths = (
+            "src/activities/settings/SettingsActivity.cpp",
+            "src/activities/settings/SettingsListActivity.cpp",
+            "src/activities/settings/AboutActivity.cpp",
+            "src/activities/settings/TextSettingsActivity.cpp",
+            "src/activities/network/NetworkModeSelectionActivity.cpp",
+        )
+        for path in paths:
+            self.assertIn("windows31_ui::bodyInsets(", self.read(path), path)
+        helper = self.read("src/components/themes/windows31/Windows31ScreenLayout.h")
+        self.assertIn("screenWidth - body.x - body.width", helper)
+        self.assertIn("screenHeight - body.y - body.height", helper)
 
     def test_window_fill_precedes_list_content_rendering(self):
         file_browser = self.read("src/activities/home/FileBrowserActivity.cpp")
@@ -171,14 +187,14 @@ class Windows31ScreenOptInTest(unittest.TestCase):
         reader = self.read("src/activities/reader/EpubReaderPercentSelectionActivity.cpp")
         body = self.function_body(slider, "inline void buildSliderDialogScreen(")
 
-        self.assertIn("bool windows31Chrome = false", slider)
-        self.assertIn("spec.windows31Chrome", body)
+        self.assertIn("windows31_ui::ChromeStyle chromeStyle = windows31_ui::ChromeStyle::ThemeDefault", slider)
+        self.assertIn("spec.chromeStyle == windows31_ui::ChromeStyle::Windows31", body)
         self.assertIn("Windows31Theme::drawWindowFrame", body)
         self.assertIn("screenRect =", body)
         self.assertIn("fui::Rect{fui::clampI16(safe.x)", body)
-        self.assertIn("spec.windows31Chrome = !readerActivity && Windows31Theme::isActive()", interval)
+        self.assertIn("spec.chromeStyle = !readerActivity && Windows31Theme::isActive()", interval)
         self.assertIn("Windows31Theme::drawWindows31ButtonHints", interval)
-        self.assertNotIn("spec.windows31Chrome =", reader)
+        self.assertNotIn("spec.chromeStyle =", reader)
         self.assertIn("buildSliderDialogScreen(screen, uiTarget, mappedInput, spec)", reader)
 
     def test_network_mode_and_usb_windows_are_opt_in(self):
@@ -262,9 +278,10 @@ class Windows31ScreenOptInTest(unittest.TestCase):
 
     def test_windows31_home_window_titles_restore_parent_clip_before_redraw(self):
         theme = self.read("src/components/themes/windows31/Windows31Theme.cpp")
+        layout = self.read("src/components/themes/windows31/Windows31HomeLayout.h")
         partial = self.function_body(theme, "bool Windows31Theme::redrawHomeSelection(")
         title = self.function_body(theme, "void drawWindowTitleBarInternal(")
-        clip_restore = "renderer.setClipRect(previousClip[0], previousClip[1], previousClip[2], previousClip[3]);"
+        clip_restore = "windows31_home::restoreParentClipBeforeTitleBars(renderer, previousClip, focusChanged);"
         title_redraw = partial.index("drawWindowTitleBarInternal(renderer, rect, layout.titleBarHeight")
 
         self.assertLess(partial.index(clip_restore), title_redraw)
@@ -272,9 +289,10 @@ class Windows31ScreenOptInTest(unittest.TestCase):
         self.assertIn("if (previousMenu != selectedMenu)", partial)
         self.assertIn("tr(STR_WIN31_RECENT_DOCUMENTS), selectedRecent", partial)
         self.assertIn("tr(STR_WIN31_PROGRAM_MANAGER), selectedMenu", partial)
-        self.assertIn("renderer.fillRect(titleX, titleY, titleWidth, titleHeight, active)", title)
-        self.assertIn("renderer.drawText(fontId, textLeft, titleY + (titleHeight - textHeight) / 2, title, !active)",
-                      title)
+        self.assertIn("renderer.fillRect(titleX, titleY, titleWidth, titleHeight, ink.backgroundBlack)", title)
+        self.assertIn("title, ink.textBlack", title)
+        self.assertIn("titleBarInk(const bool active)", layout)
+        self.assertIn("return {active, !active}", layout)
         self.assertIn("renderer.fillRect(systemX, controlY, controlSize, controlSize, false)", title)
         self.assertIn("const bool controlText = true", title)
 

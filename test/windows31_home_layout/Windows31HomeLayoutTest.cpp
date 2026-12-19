@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 
+#include "components/themes/windows31/Windows31ScreenLayout.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "src/components/themes/windows31/Windows31CursorRaster.h"
 #include "src/components/themes/windows31/Windows31HomeLayout.h"
 
@@ -12,6 +14,18 @@ bool contains(const windows31_home::Rect outer, const windows31_home::Rect inner
          inner.y + inner.height <= outer.y + outer.height;
 }
 }  // namespace
+
+TEST(Windows31ThemeMetrics, KeepsBaseMenuSpacingForReaderSelectionUi) {
+  EXPECT_EQ(Windows31Metrics::values.menuSpacing, BaseMetrics::values.menuSpacing);
+}
+
+TEST(Windows31ScreenLayout, ConvertsBodyRectToScreenEdgeInsets) {
+  const auto insets = windows31_ui::bodyInsets(Rect{2, 3, 80, 40}, 100, 60);
+  EXPECT_EQ(insets.top, 3);
+  EXPECT_EQ(insets.right, 18);
+  EXPECT_EQ(insets.bottom, 17);
+  EXPECT_EQ(insets.left, 2);
+}
 
 TEST(Windows31HomeLayout, MatchesApprovedX4PortraitComposition) {
   const auto layout = windows31_home::calculate({0, 0, 480, 760}, 480, 800, 52, 18, 15, 5);
@@ -45,6 +59,33 @@ TEST(Windows31HomeLayout, MatchesApprovedX4PortraitComposition) {
   EXPECT_EQ(layout.programWindow.x + layout.programWindow.width - trash.x, 8);
   EXPECT_EQ(layout.programWindow.x + layout.programWindow.width + 3 - trash.x, 11);
   EXPECT_TRUE(contains(layout.desktop, trash));
+}
+
+TEST(Windows31HomeLayout, UsesSharedTitleAndBodyGeometry) {
+  const auto layout = windows31_home::calculate({0, 0, 480, 760}, 480, 800, 52, 18, 15, 5);
+  EXPECT_EQ(layout.titleBarHeight, windows31_home::titleBarHeightForLine(18));
+  EXPECT_EQ(layout.recentBody.x, windows31_home::windowBodyRect(layout.recentWindow, layout.titleBarHeight).x);
+  EXPECT_EQ(layout.recentBody.y, windows31_home::windowBodyRect(layout.recentWindow, layout.titleBarHeight).y);
+  EXPECT_EQ(layout.recentBody.width, windows31_home::windowBodyRect(layout.recentWindow, layout.titleBarHeight).width);
+  EXPECT_EQ(layout.recentBody.height,
+            windows31_home::windowBodyRect(layout.recentWindow, layout.titleBarHeight).height);
+  EXPECT_EQ(layout.programBody.x, windows31_home::windowBodyRect(layout.programWindow, layout.titleBarHeight).x);
+  EXPECT_EQ(layout.programBody.y, windows31_home::windowBodyRect(layout.programWindow, layout.titleBarHeight).y);
+  EXPECT_EQ(layout.programBody.width,
+            windows31_home::windowBodyRect(layout.programWindow, layout.titleBarHeight).width);
+  EXPECT_EQ(layout.programBody.height,
+            windows31_home::windowBodyRect(layout.programWindow, layout.titleBarHeight).height);
+  EXPECT_EQ(layout.recentRowStep, layout.recentBody.height / windows31_home::RECENT_BOOKS_LIMIT);
+}
+
+TEST(Windows31HomeLayout, RenderedMenuRowsUseTheProgramBodyTouchGrid) {
+  const auto layout = windows31_home::calculate({0, 0, 480, 760}, 480, 800, 52, 18, 15, 5);
+  for (int index = 0; index < layout.menuPageItems; ++index) {
+    const auto row = windows31_home::menuRowRect(layout.programBody, layout.menuRowHeight, 0, index);
+    EXPECT_EQ(row.y, layout.programBody.y + index * layout.menuRowHeight);
+    EXPECT_EQ(row.height, layout.menuRowHeight);
+    EXPECT_EQ(row.width, layout.programBody.width);
+  }
 }
 
 TEST(Windows31HomeLayout, RecentCountCannotMoveTheProgramWindowOrCursor) {
@@ -97,6 +138,46 @@ TEST(Windows31HomeLayout, SelectionRedrawKeepsRecentAndFirstMenuPageInPlace) {
   EXPECT_TRUE(windows31_home::canRedrawSelectionInPlace(1, 2, 2, 5, 4));
   EXPECT_TRUE(windows31_home::canRedrawSelectionInPlace(2, 3, 2, 5, 4));
   EXPECT_TRUE(windows31_home::canRedrawSelectionInPlace(3, 4, 2, 5, 4));
+}
+
+TEST(Windows31HomeLayout, FocusTransitionsRestoreTheParentClipBeforeTitleBars) {
+  struct ClipRecorder {
+    mutable std::array<int, 4> clip{};
+    mutable int setCount = 0;
+    void setClipRect(const int x, const int y, const int width, const int height) const {
+      clip = {x, y, width, height};
+      ++setCount;
+    }
+  } renderer;
+  const std::array<int, 4> parentClip{7, 11, 91, 103};
+
+  EXPECT_TRUE(windows31_home::windowFocusChanged(false, true, true, false));
+  windows31_home::restoreParentClipBeforeTitleBars(renderer, parentClip, true);
+  EXPECT_EQ(renderer.clip, parentClip);
+  EXPECT_EQ(renderer.setCount, 1);
+
+  EXPECT_TRUE(windows31_home::windowFocusChanged(true, false, false, true));
+  windows31_home::restoreParentClipBeforeTitleBars(renderer, parentClip, true);
+  EXPECT_EQ(renderer.setCount, 2);
+
+  EXPECT_FALSE(windows31_home::windowFocusChanged(false, false, true, true));
+  windows31_home::restoreParentClipBeforeTitleBars(renderer, parentClip, false);
+  EXPECT_EQ(renderer.setCount, 2);
+}
+
+TEST(Windows31HomeLayout, FocusSelectionAndTitleInkAreMutuallyConsistent) {
+  EXPECT_TRUE(windows31_home::isRecentSelection(0, 2));
+  EXPECT_TRUE(windows31_home::isRecentSelection(1, 2));
+  EXPECT_FALSE(windows31_home::isRecentSelection(0, 0));
+  EXPECT_TRUE(windows31_home::isMenuSelection(0, 5));
+  EXPECT_FALSE(windows31_home::isMenuSelection(5, 5));
+
+  const auto recentActive = windows31_home::titleBarInk(true);
+  const auto recentInactive = windows31_home::titleBarInk(false);
+  EXPECT_TRUE(recentActive.backgroundBlack);
+  EXPECT_FALSE(recentActive.textBlack);
+  EXPECT_FALSE(recentInactive.backgroundBlack);
+  EXPECT_TRUE(recentInactive.textBlack);
 }
 
 TEST(Windows31HomeLayout, SelectionRedrawFallsBackWhenTheProgramPageChanges) {
@@ -208,9 +289,14 @@ TEST(Windows31CursorRaster, PartialSelectionRedrawMatchesTheFullRenderAroundTheC
   constexpr size_t pixelCount = static_cast<size_t>(screenWidth * screenHeight);
   std::array<bool, pixelCount> full{};
   std::array<bool, pixelCount> partial{};
-  const auto paintRow = [](std::array<bool, pixelCount>& pixels, const int y, const int height, const bool selected) {
-    for (int row = y; row < y + height; ++row) {
-      for (int col = 8; col < 64; ++col) pixels[static_cast<size_t>(row * screenWidth + col)] = selected;
+  const auto paintRow = [](std::array<bool, pixelCount>& pixels, const windows31_home::Rect body, const int rowHeight,
+                           const int index, const bool selected) {
+    const auto row = windows31_home::menuRowRect(body, rowHeight, 0, index);
+    const auto selection = windows31_home::menuSelectionRect(body, row);
+    for (int y = selection.y; y < selection.y + selection.height; ++y) {
+      for (int x = selection.x; x < selection.x + selection.width; ++x) {
+        pixels[static_cast<size_t>(y * screenWidth + x)] = selected;
+      }
     }
   };
   const auto paintCursor = [=](std::array<bool, pixelCount>& pixels) {
@@ -221,12 +307,13 @@ TEST(Windows31CursorRaster, PartialSelectionRedrawMatchesTheFullRenderAroundTheC
                                      });
   };
 
-  paintRow(full, 25, 31, true);
+  constexpr windows31_home::Rect body{8, 0, 56, 56};
+  paintRow(full, body, 31, 1, true);
   paintCursor(full);
-  paintRow(partial, 0, 25, true);
+  paintRow(partial, body, 31, 0, true);
   paintCursor(partial);
-  paintRow(partial, 0, 25, false);
-  paintRow(partial, 25, 31, true);
+  paintRow(partial, body, 31, 0, false);
+  paintRow(partial, body, 31, 1, true);
   paintCursor(partial);
 
   EXPECT_TRUE(partial == full);
