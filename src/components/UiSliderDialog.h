@@ -37,7 +37,7 @@ struct UiSliderDialogSpec {
   const char* hintLine1 = nullptr;
   const char* hintLine2 = nullptr;
   const char* hintLine3 = nullptr;
-  bool windows31Chrome = false;
+  windows31_ui::ChromeStyle chromeStyle = windows31_ui::ChromeStyle::ThemeDefault;
 };
 
 // Used only by the serialized UI renderer. Share the scratch props instead of
@@ -79,7 +79,7 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
                                     const MappedInputManager& mappedInput, const UiSliderDialogSpec& spec,
                                     GfxRenderer* renderer = nullptr) {
   namespace fui = freeink::ui;
-  const bool windows31 = spec.windows31Chrome && renderer != nullptr;
+  const bool windows31 = spec.chromeStyle == windows31_ui::ChromeStyle::Windows31 && renderer != nullptr;
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto& theme = screen.theme();
 

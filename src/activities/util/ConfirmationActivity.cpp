@@ -9,13 +9,13 @@
 ConfirmationActivity::ConfirmationActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                            const std::string& heading, const std::string& body,
                                            const std::string& cancelLabel, const std::string& confirmLabel,
-                                           const bool windows31Chrome)
+                                           const windows31_ui::ChromeStyle chromeStyle)
     : Activity("Confirmation", renderer, mappedInput),
       heading(heading),
       body(body),
       cancelLabel(cancelLabel),
       confirmLabel(confirmLabel),
-      windows31Chrome(windows31Chrome) {}
+      chromeStyle(chromeStyle) {}
 
 void ConfirmationActivity::onEnter() {
   Activity::onEnter();
@@ -35,7 +35,8 @@ void ConfirmationActivity::onEnter() {
         setResult(std::move(res));
         finish();
       },
-      windows31Chrome ? OptionPopup::MessageIcon::Warning : OptionPopup::MessageIcon::None);
+      chromeStyle == windows31_ui::ChromeStyle::Windows31 ? OptionPopup::MessageIcon::Warning
+                                                          : OptionPopup::MessageIcon::None);
 
   requestUpdate(true);
 }
@@ -43,10 +44,7 @@ void ConfirmationActivity::onEnter() {
 void ConfirmationActivity::render(RenderLock&& lock) {
   renderer.clearScreen();
 
-  if (confirmPopup.processRender(
-          renderer, mappedInput,
-          windows31Chrome ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
-    return;
+  if (confirmPopup.processRender(renderer, mappedInput, chromeStyle)) return;
 
   renderer.displayBuffer(HalDisplay::RefreshMode::FAST_REFRESH);
 }

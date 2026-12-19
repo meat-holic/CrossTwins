@@ -215,7 +215,8 @@ void IntervalSelectionActivity::buildIntervalScreen(UiScreen& screen) {
   spec.chromeAction = ACTION_CHROME;
   spec.hintLine1 = hints[0];
   spec.hintLine2 = hints[1];
-  spec.windows31Chrome = !readerActivity && Windows31Theme::isActive();
+  spec.chromeStyle = !readerActivity && Windows31Theme::isActive() ? windows31_ui::ChromeStyle::Windows31
+                                                                   : windows31_ui::ChromeStyle::ThemeDefault;
   buildSliderDialogScreen(screen, uiTarget, mappedInput, spec, &renderer);
 }
 

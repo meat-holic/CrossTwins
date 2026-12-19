@@ -127,9 +127,11 @@ void SdFirmwareUpdateActivity::promptConfirmation() {
   const auto pos = body.find_last_of('/');
   if (pos != std::string::npos) body = body.substr(pos + 1);
 
-  startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, heading, body, std::string{},
-                                                                std::string{}, Windows31Theme::isActive()),
-                         [this](const ActivityResult& result) { onConfirmationResult(result); });
+  startActivityForResult(
+      std::make_unique<ConfirmationActivity>(
+          renderer, mappedInput, heading, body, std::string{}, std::string{},
+          Windows31Theme::isActive() ? windows31_ui::ChromeStyle::Windows31 : windows31_ui::ChromeStyle::ThemeDefault),
+      [this](const ActivityResult& result) { onConfirmationResult(result); });
 }
 
 void SdFirmwareUpdateActivity::onConfirmationResult(const ActivityResult& result) {

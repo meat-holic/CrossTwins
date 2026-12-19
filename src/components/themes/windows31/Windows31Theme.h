@@ -9,6 +9,7 @@ class GfxRenderer;
 
 namespace windows31_ui {
 enum class MessageIcon : uint8_t { None, Information, Warning, Error };
+enum class ChromeStyle : uint8_t { ThemeDefault, Windows31 };
 }  // namespace windows31_ui
 
 namespace Windows31Metrics {

@@ -28,7 +28,7 @@
 // publication so a release cannot be dropped during a highlight repaint.
 class OptionPopup {
  public:
-  enum class ChromeStyle : uint8_t { ThemeDefault, Windows31 };
+  using ChromeStyle = windows31_ui::ChromeStyle;
   using MessageIcon = windows31_ui::MessageIcon;
 
   void show(StrId titleId, const StrId* optionIds, int optionCount, int currentIndex,

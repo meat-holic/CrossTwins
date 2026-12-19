@@ -12,14 +12,15 @@ class ConfirmationActivity : public Activity {
   std::string body;
   std::string cancelLabel;
   std::string confirmLabel;
-  bool windows31Chrome;
+  windows31_ui::ChromeStyle chromeStyle;
 
   OptionPopup confirmPopup;
 
  public:
   ConfirmationActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& heading,
                        const std::string& body, const std::string& cancelLabel = {},
-                       const std::string& confirmLabel = {}, bool windows31Chrome = false);
+                       const std::string& confirmLabel = {},
+                       windows31_ui::ChromeStyle chromeStyle = windows31_ui::ChromeStyle::ThemeDefault);
 
   void onEnter() override;
   void loop() override;

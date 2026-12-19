@@ -772,9 +772,11 @@ void FontDownloadActivity::promptDeleteSelectedFamily() {
   std::string heading = tr(STR_DELETE);
   const auto& family = families_[pendingDeleteFamilyIndex];
   std::string body = str(family.name);
-  startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, heading, body, std::string{},
-                                                                std::string{}, Windows31Theme::isActive()),
-                         [this](const ActivityResult& result) { onDeleteConfirmationResult(result); });
+  startActivityForResult(
+      std::make_unique<ConfirmationActivity>(
+          renderer, mappedInput, heading, body, std::string{}, std::string{},
+          Windows31Theme::isActive() ? windows31_ui::ChromeStyle::Windows31 : windows31_ui::ChromeStyle::ThemeDefault),
+      [this](const ActivityResult& result) { onDeleteConfirmationResult(result); });
 }
 
 void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& result) {
