@@ -65,14 +65,15 @@ inline Layout calculate(const Rect safeArea, const int screenWidth, const int sc
   const int usableHeight = std::max(0, safeBottom - top);
   const int titleBarHeight = std::max(22, positive(titleLineHeight) + 8);
   const int recentInset = std::min(std::max(8, (safeWidth * 34 + 500) / 1000), safeWidth / 4);
-  const int programInset = std::min(std::max(8, (safeWidth * 83 + 500) / 1000), safeWidth / 3);
+  const int programWidthInset = std::min(std::max(8, (safeWidth * 83 + 500) / 1000), safeWidth / 3);
+  const int programLeftInset = std::min(std::max(0, (safeWidth * 21 + 500) / 1000), safeWidth / 3);
   const int recentX = safeLeft + recentInset;
   const int recentWidth = std::max(0, safeWidth - recentInset * 2);
-  const int programX = safeLeft + programInset;
-  const int programWidth = std::max(0, safeWidth - programInset * 2);
+  const int programX = safeLeft + programLeftInset;
+  const int programWidth = std::min(std::max(0, safeWidth - programWidthInset * 2), safeRight - programX);
   const int recentY = top;
   const int desiredRecentHeight = height * 34 / 100;
-  const int gap = std::min(std::max(8, (height * 73 + 500) / 1000), usableHeight / 5);
+  const int gap = std::min(std::max(8, (height * 20 + 500) / 1000), usableHeight / 5);
   const int bottomInset = std::min(std::max(8, (height * 35 + 500) / 1000), usableHeight / 8);
   const int minimumRowHeight = std::max(22, positive(bodyLineHeight) + 8);
   const int availableForProgram = std::max(0, safeBottom - bottomInset - (recentY + gap));
@@ -93,10 +94,14 @@ inline Layout calculate(const Rect safeArea, const int screenWidth, const int sc
   const int minimumMenuRows = programBody.height / minimumRowHeight;
   const int menuPageItems = menuItemCount <= 0 ? 0 : std::max(1, std::min(menuItemCount, minimumMenuRows));
   const int menuRowHeight = menuPageItems > 0 ? programBody.height / menuPageItems : 0;
-  const int cursorHeight = std::max(0, std::min(42, gap - 8));
-  const int cursorWidth = cursorHeight > 0 ? std::max(1, cursorHeight * 34 / 42) : 0;
-  const Rect cursor{safeLeft + (safeWidth - cursorWidth) / 2, recentY + recentHeight + (gap - cursorHeight) / 2,
-                    cursorWidth, cursorHeight};
+  const int cursorHeight = std::min(42, programBody.height);
+  const int cursorWidth = cursorHeight > 0 ? std::min(programBody.width, cursorHeight * 34 / 42) : 0;
+  const int cursorCenterX = programX + (programWidth * 825 + 500) / 1000;
+  const int cursorTopY = programBody.y + menuRowHeight;
+  const int maxCursorX = programBody.x + std::max(0, programBody.width - cursorWidth);
+  const int maxCursorY = programBody.y + std::max(0, programBody.height - cursorHeight);
+  const Rect cursor{std::clamp(cursorCenterX - cursorWidth / 2, programBody.x, maxCursorX),
+                    std::clamp(cursorTopY, programBody.y, maxCursorY), cursorWidth, cursorHeight};
 
   return {{safeLeft, top, safeWidth, std::max(0, safeBottom - top)},
           recentWindow,
@@ -110,6 +115,20 @@ inline Layout calculate(const Rect safeArea, const int screenWidth, const int sc
           programBody.y + programBody.height,
           menuRowHeight,
           menuPageItems};
+}
+
+inline Rect trashIconRect(const Layout& layout) {
+  constexpr int iconSize = 32;
+  const Rect desktop = layout.desktop;
+  if (desktop.width < iconSize || desktop.height < iconSize) return {desktop.x, desktop.y, 0, 0};
+
+  const int desktopRight = desktop.x + desktop.width;
+  const int desktopBottom = desktop.y + desktop.height;
+  const int preferredX = layout.programWindow.x + layout.programWindow.width - 8;
+  const int preferredY = layout.programWindow.y + layout.programWindow.height - 76;
+  const int x = std::clamp(preferredX, desktop.x, desktopRight - iconSize);
+  const int y = std::clamp(preferredY, desktop.y, desktopBottom - iconSize);
+  return {x, y, iconSize, iconSize};
 }
 
 }  // namespace windows31_home

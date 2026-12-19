@@ -1,5 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+
+#include "src/components/themes/windows31/Windows31CursorRaster.h"
 #include "src/components/themes/windows31/Windows31HomeLayout.h"
 
 namespace {
@@ -15,16 +19,38 @@ TEST(Windows31HomeLayout, MatchesApprovedX4PortraitComposition) {
   EXPECT_EQ(layout.recentWindow.y, 52);
   EXPECT_EQ(layout.recentWindow.width, 448);
   EXPECT_EQ(layout.recentWindow.height, 272);
-  EXPECT_EQ(layout.programWindow.x, 40);
-  EXPECT_EQ(layout.programWindow.y, 382);
+  EXPECT_EQ(layout.programWindow.x, 10);
+  EXPECT_EQ(layout.programWindow.y, 340);
   EXPECT_EQ(layout.programWindow.width, 400);
-  EXPECT_EQ(layout.programWindow.height, 350);
+  EXPECT_EQ(layout.programWindow.height, 392);
+  EXPECT_EQ(layout.programWindow.x - layout.recentWindow.x, -6);
+  EXPECT_EQ(layout.programWindow.y + layout.programWindow.height, 732);
+  EXPECT_EQ(480 - (layout.programWindow.x + layout.programWindow.width), 70);
+  EXPECT_EQ(layout.programWindow.y - (layout.recentWindow.y + layout.recentWindow.height), 16);
+  EXPECT_EQ(layout.menuRowHeight, 71);
+  EXPECT_EQ(layout.cursor.x, 323);
+  EXPECT_EQ(layout.cursor.y, 441);
+  EXPECT_EQ(layout.cursor.width, 34);
+  EXPECT_EQ(layout.cursor.height, 42);
+  EXPECT_TRUE(contains(layout.programBody, layout.cursor));
+  EXPECT_EQ(layout.cursor.y, layout.programBody.y + layout.menuRowHeight);
+  EXPECT_NEAR((layout.cursor.x + layout.cursor.width / 2.0 - layout.programWindow.x) / layout.programWindow.width,
+              0.825, 0.01);
+
+  const auto trash = windows31_home::trashIconRect(layout);
+  EXPECT_EQ(trash.x, 402);
+  EXPECT_EQ(trash.y, 656);
+  EXPECT_EQ(trash.width, 32);
+  EXPECT_EQ(trash.height, 32);
+  EXPECT_EQ(layout.programWindow.x + layout.programWindow.width - trash.x, 8);
+  EXPECT_EQ(layout.programWindow.x + layout.programWindow.width + 3 - trash.x, 11);
+  EXPECT_TRUE(contains(layout.desktop, trash));
 }
 
 TEST(Windows31HomeLayout, RecentCountCannotMoveTheProgramWindowOrCursor) {
-  const auto baseline = windows31_home::calculate({0, 0, 480, 760}, 480, 800, 52, 18, 15, 5);
+  const auto baseline = windows31_home::calculate({0, 0, 480, 760}, 480, 800, 52, 18, 15, 4);
   for (int recentCount = 0; recentCount <= 2; ++recentCount) {
-    const int menuItemCount = 5 - recentCount;
+    const int menuItemCount = (4 + recentCount) - recentCount;
     const auto layout = windows31_home::calculate({0, 0, 480, 760}, 480, 800, 52, 18, 15, menuItemCount);
     EXPECT_EQ(layout.recentWindow.x, baseline.recentWindow.x);
     EXPECT_EQ(layout.recentWindow.y, baseline.recentWindow.y);
@@ -36,6 +62,15 @@ TEST(Windows31HomeLayout, RecentCountCannotMoveTheProgramWindowOrCursor) {
     EXPECT_EQ(layout.programWindow.height, baseline.programWindow.height);
     EXPECT_EQ(layout.cursor.x, baseline.cursor.x);
     EXPECT_EQ(layout.cursor.y, baseline.cursor.y);
+    EXPECT_TRUE(contains(layout.programBody, layout.cursor));
+  }
+}
+
+TEST(Windows31HomeLayout, CursorHotspotTracksBrowseAndLibraryBoundaryForFourOrFiveRows) {
+  for (int menuItemCount = 4; menuItemCount <= 5; ++menuItemCount) {
+    const auto layout = windows31_home::calculate({0, 0, 480, 760}, 480, 800, 52, 18, 15, menuItemCount);
+    EXPECT_EQ(layout.cursor.y, layout.programBody.y + layout.menuRowHeight);
+    EXPECT_TRUE(contains(layout.programBody, layout.cursor));
   }
 }
 
@@ -48,14 +83,13 @@ TEST(Windows31HomeLayout, LandscapeViewportKeepsWindowsInsideSafeAreaAndOneMenuR
   EXPECT_GT(layout.menuRowHeight, 0);
 }
 
-TEST(Windows31HomeLayout, EmptyMenuHasNoRowsAndCursorStaysBetweenWindows) {
+TEST(Windows31HomeLayout, EmptyMenuHasNoRowsAndCursorRemainsInsideProgramManagerBounds) {
   const auto layout = windows31_home::calculate({0, 0, 480, 760}, 480, 800, 52, 18, 15, 0);
   EXPECT_EQ(layout.menuPageItems, 0);
   EXPECT_EQ(layout.menuPageStart(0), 0);
   EXPECT_EQ(layout.cursor.width, 34);
   EXPECT_EQ(layout.cursor.height, 42);
-  EXPECT_GE(layout.cursor.y, layout.recentWindow.y + layout.recentWindow.height);
-  EXPECT_LE(layout.cursor.y + layout.cursor.height, layout.programWindow.y);
+  EXPECT_TRUE(contains(layout.programBody, layout.cursor));
 }
 
 TEST(Windows31HomeLayout, SelectionRedrawKeepsRecentAndFirstMenuPageInPlace) {
@@ -70,4 +104,130 @@ TEST(Windows31HomeLayout, SelectionRedrawFallsBackWhenTheProgramPageChanges) {
   EXPECT_FALSE(windows31_home::canRedrawSelectionInPlace(6, 1, 2, 7, 4));
   EXPECT_FALSE(windows31_home::canRedrawSelectionInPlace(-1, 0, 0, 5, 4));
   EXPECT_FALSE(windows31_home::canRedrawSelectionInPlace(0, 1, 0, 5, 0));
+}
+
+TEST(Windows31CursorRaster, HaloIsTheOnePixelEightConnectedOutlineOfTheCursorSilhouette) {
+  constexpr int screenWidth = 64;
+  constexpr int screenHeight = 80;
+  constexpr windows31_home::Rect cursor{12, 10, 34, 42};
+  constexpr size_t pixelCount = static_cast<size_t>(screenWidth * screenHeight);
+  std::array<bool, pixelCount> outline{};
+  std::array<bool, pixelCount> halo{};
+  std::array<bool, pixelCount> interior{};
+  const auto index = [](const int x, const int y) { return static_cast<size_t>(y * screenWidth + x); };
+
+  windows31_home::drawCursorPixels(
+      cursor, screenWidth, screenHeight,
+      [&outline, &halo, &interior, &index](const int x, const int y, const windows31_home::CursorPixelLayer layer) {
+        if (layer == windows31_home::CursorPixelLayer::Halo) {
+          halo[index(x, y)] = true;
+        } else if (layer == windows31_home::CursorPixelLayer::Outline) {
+          outline[index(x, y)] = true;
+        } else {
+          interior[index(x, y)] = true;
+        }
+      });
+
+  std::array<bool, pixelCount> expectedHalo{};
+  for (int y = 0; y < screenHeight; ++y) {
+    for (int x = 0; x < screenWidth; ++x) {
+      if (outline[index(x, y)]) continue;
+      for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+          const int neighborX = x + dx;
+          const int neighborY = y + dy;
+          if ((dx != 0 || dy != 0) && neighborX >= 0 && neighborX < screenWidth && neighborY >= 0 &&
+              neighborY < screenHeight && outline[index(neighborX, neighborY)]) {
+            expectedHalo[index(x, y)] = true;
+          }
+        }
+      }
+    }
+  }
+
+  EXPECT_TRUE(halo == expectedHalo);
+  EXPECT_FALSE(halo[index(cursor.x - 1, cursor.y - 1)]);
+  EXPECT_TRUE(std::any_of(interior.begin(), interior.end(), [](const bool pixel) { return pixel; }));
+
+  int minX = screenWidth;
+  int maxX = -1;
+  int minY = screenHeight;
+  int maxY = -1;
+  int haloMinX = screenWidth;
+  int haloMaxX = -1;
+  int haloMinY = screenHeight;
+  int haloMaxY = -1;
+  for (int y = 0; y < screenHeight; ++y) {
+    for (int x = 0; x < screenWidth; ++x) {
+      if (outline[index(x, y)]) {
+        minX = std::min(minX, x);
+        maxX = std::max(maxX, x);
+        minY = std::min(minY, y);
+        maxY = std::max(maxY, y);
+      }
+      if (halo[index(x, y)]) {
+        haloMinX = std::min(haloMinX, x);
+        haloMaxX = std::max(haloMaxX, x);
+        haloMinY = std::min(haloMinY, y);
+        haloMaxY = std::max(haloMaxY, y);
+      }
+    }
+  }
+  EXPECT_EQ(haloMinX, minX - 1);
+  EXPECT_EQ(haloMaxX, maxX + 1);
+  EXPECT_EQ(haloMinY, minY - 1);
+  EXPECT_EQ(haloMaxY, maxY + 1);
+}
+
+TEST(Windows31CursorRaster, CursorHaloRemainsVisibleOnWhiteAndBlackSelectionPixels) {
+  constexpr int screenWidth = 72;
+  constexpr int screenHeight = 64;
+  constexpr windows31_home::Rect cursor{18, 8, 34, 42};
+  constexpr size_t pixelCount = static_cast<size_t>(screenWidth * screenHeight);
+  std::array<bool, pixelCount> onWhite{};
+  std::array<bool, pixelCount> onBlack{};
+  onBlack.fill(true);
+  const auto index = [](const int x, const int y) { return static_cast<size_t>(y * screenWidth + x); };
+  windows31_home::drawCursorPixels(
+      cursor, screenWidth, screenHeight,
+      [&onWhite, &onBlack, &index](const int x, const int y, const windows31_home::CursorPixelLayer layer) {
+        const bool black = layer == windows31_home::CursorPixelLayer::Outline;
+        onWhite[index(x, y)] = black;
+        onBlack[index(x, y)] = black;
+      });
+
+  EXPECT_TRUE(onWhite[index(cursor.x, cursor.y + 20)]);
+  EXPECT_TRUE(onBlack[index(cursor.x, cursor.y + 20)]);
+  EXPECT_FALSE(onBlack[index(cursor.x - 1, cursor.y + 20)]);
+}
+
+TEST(Windows31CursorRaster, PartialSelectionRedrawMatchesTheFullRenderAroundTheCursor) {
+  constexpr int screenWidth = 72;
+  constexpr int screenHeight = 64;
+  constexpr windows31_home::Rect cursor{18, 8, 34, 42};
+  constexpr size_t pixelCount = static_cast<size_t>(screenWidth * screenHeight);
+  std::array<bool, pixelCount> full{};
+  std::array<bool, pixelCount> partial{};
+  const auto paintRow = [](std::array<bool, pixelCount>& pixels, const int y, const int height, const bool selected) {
+    for (int row = y; row < y + height; ++row) {
+      for (int col = 8; col < 64; ++col) pixels[static_cast<size_t>(row * screenWidth + col)] = selected;
+    }
+  };
+  const auto paintCursor = [=](std::array<bool, pixelCount>& pixels) {
+    windows31_home::drawCursorPixels(cursor, screenWidth, screenHeight,
+                                     [&pixels](const int x, const int y, const windows31_home::CursorPixelLayer layer) {
+                                       pixels[static_cast<size_t>(y * screenWidth + x)] =
+                                           layer == windows31_home::CursorPixelLayer::Outline;
+                                     });
+  };
+
+  paintRow(full, 25, 31, true);
+  paintCursor(full);
+  paintRow(partial, 0, 25, true);
+  paintCursor(partial);
+  paintRow(partial, 0, 25, false);
+  paintRow(partial, 25, 31, true);
+  paintCursor(partial);
+
+  EXPECT_TRUE(partial == full);
 }

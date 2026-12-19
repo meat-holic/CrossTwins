@@ -12,6 +12,7 @@
 #include <string>
 
 #include "RecentBooksStore.h"
+#include "Windows31CursorRaster.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 
@@ -51,6 +52,15 @@ constexpr uint8_t kTransferIcon[32] = {
 constexpr uint8_t kSettingsIcon[32] = {
     0xFF, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xC3, 0xFF, 0xC3, 0xFF, 0xC3, 0xFF, 0x00, 0x00, 0xC3, 0xFF,
     0xC3, 0xFF, 0xC3, 0xFF, 0xC3, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xC3, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+};
+constexpr std::array<uint8_t, 128> kDesktopTrashIcon = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xC0, 0x00, 0x00, 0x03, 0xC0, 0x00, 0x00, 0x03, 0xC0, 0x00, 0x00, 0x1F, 0xF8,
+    0x00, 0x0F, 0xFF, 0xFF, 0xF0, 0x0F, 0xFF, 0xFF, 0xF0, 0x03, 0xFF, 0xFF, 0xC0, 0x01, 0xFF, 0xFF, 0x80, 0x01, 0x08,
+    0x88, 0x80, 0x01, 0x08, 0x88, 0x80, 0x01, 0x08, 0x88, 0x80, 0x01, 0x08, 0x88, 0x80, 0x01, 0x08, 0x88, 0x80, 0x01,
+    0x08, 0x88, 0x80, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x88, 0x89, 0x00, 0x00, 0x88, 0x89, 0x00, 0x00, 0x88, 0x89, 0x00,
+    0x00, 0x88, 0x89, 0x00, 0x00, 0x88, 0x89, 0x00, 0x00, 0x7F, 0xFE, 0x00, 0x00, 0x48, 0x8A, 0x00, 0x00, 0x48, 0x8A,
+    0x00, 0x00, 0x48, 0x8A, 0x00, 0x00, 0x48, 0x8A, 0x00, 0x00, 0x48, 0x8A, 0x00, 0x00, 0x3F, 0xFC, 0x00, 0x00, 0x3F,
+    0xFC, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
 constexpr std::array<uint8_t, 32> rotateLegacyIcon(const uint8_t (&bitmap)[32]) {
@@ -137,16 +147,23 @@ const uint8_t* iconFor(const UIIcon icon) {
   }
 }
 
-void drawIcon(const GfxRenderer& renderer, const uint8_t* bitmap, const int x, const int y, const bool selected) {
-  constexpr int size = 16;
+void drawIcon(const GfxRenderer& renderer, const uint8_t* bitmap, const int x, const int y, const int size,
+              const bool selected) {
+  if (size <= 0) return;
   for (int row = 0; row < size; ++row) {
+    const int sourceRow = row * 16 / size;
     for (int col = 0; col < size; ++col) {
-      const uint8_t byte = bitmap[row * 2 + (col >> 3)];
-      if (((byte >> (7 - (col & 7))) & 1U) == 0) {
+      const int sourceCol = col * 16 / size;
+      const uint8_t byte = bitmap[sourceRow * 2 + (sourceCol >> 3)];
+      if (((byte >> (7 - (sourceCol & 7))) & 1U) == 0) {
         renderer.drawPixel(x + (size - 1 - row), y + col, !selected);
       }
     }
   }
+}
+
+int homeIconSize(const GfxRenderer& renderer) {
+  return std::clamp((renderer.getScreenWidth() * 50 + 500) / 1000, 16, 24);
 }
 
 void drawRaisedButton(const GfxRenderer& renderer, const Rect rect, const char* label) {
@@ -230,60 +247,19 @@ const char* recentTitle(const RecentBook& book) {
 }
 
 void drawCursor(const GfxRenderer& renderer, const Rect rect) {
-  if (rect.width < 12 || rect.height < 18) return;
-  constexpr int baseWidth = 16;
-  constexpr int baseHeight = 20;
-  constexpr int outerX[7] = {0, 0, 5, 8, 11, 8, 16};
-  constexpr int outerY[7] = {0, 17, 12, 20, 18, 10, 10};
-  int x[7];
-  int y[7];
-  for (int i = 0; i < 7; ++i) {
-    x[i] = rect.x + outerX[i] * rect.width / baseWidth;
-    y[i] = rect.y + outerY[i] * rect.height / baseHeight;
-  }
-  const auto fillPolygonOnStack = [&renderer](const int* pointsX, const int* pointsY, const int pointCount,
-                                              const bool state) {
-    std::array<int, 7> nodes{};
-    int minY = pointsY[0];
-    int maxY = pointsY[0];
-    for (int i = 1; i < pointCount; ++i) {
-      minY = std::min(minY, pointsY[i]);
-      maxY = std::max(maxY, pointsY[i]);
-    }
-    minY = std::max(0, minY);
-    maxY = std::min(renderer.getScreenHeight() - 1, maxY);
-    for (int scanY = minY; scanY <= maxY; ++scanY) {
-      int nodeCount = 0;
-      int previous = pointCount - 1;
-      for (int i = 0; i < pointCount; ++i) {
-        if ((pointsY[i] < scanY && pointsY[previous] >= scanY) || (pointsY[previous] < scanY && pointsY[i] >= scanY)) {
-          const int dy = pointsY[previous] - pointsY[i];
-          if (dy != 0 && nodeCount < static_cast<int>(nodes.size())) {
-            nodes[static_cast<size_t>(nodeCount++)] =
-                pointsX[i] + (scanY - pointsY[i]) * (pointsX[previous] - pointsX[i]) / dy;
-          }
-        }
-        previous = i;
-      }
-      std::sort(nodes.begin(), nodes.begin() + nodeCount);
-      for (int i = 0; i + 1 < nodeCount; i += 2) {
-        const int startX = std::max(0, nodes[static_cast<size_t>(i)]);
-        const int endX = std::min(renderer.getScreenWidth() - 1, nodes[static_cast<size_t>(i + 1)]);
-        for (int px = startX; px <= endX; ++px) renderer.drawPixel(px, scanY, state);
-      }
-    }
-  };
-  fillPolygonOnStack(x, y, 7, true);
+  windows31_home::drawCursorPixels(windows31_home::Rect{rect.x, rect.y, rect.width, rect.height},
+                                   renderer.getScreenWidth(), renderer.getScreenHeight(),
+                                   [&renderer](const int x, const int y, const windows31_home::CursorPixelLayer layer) {
+                                     renderer.drawPixel(x, y, layer == windows31_home::CursorPixelLayer::Outline);
+                                   });
+}
 
-  constexpr int innerX[5] = {2, 2, 6, 8, 10};
-  constexpr int innerY[5] = {4, 13, 10, 16, 16};
-  int whiteX[5];
-  int whiteY[5];
-  for (int i = 0; i < 5; ++i) {
-    whiteX[i] = rect.x + innerX[i] * rect.width / baseWidth;
-    whiteY[i] = rect.y + innerY[i] * rect.height / baseHeight;
-  }
-  fillPolygonOnStack(whiteX, whiteY, 5, false);
+void drawProgramCursor(const GfxRenderer& renderer, const Rect body, const Rect cursor) {
+  if (body.width <= 0 || body.height <= 0) return;
+  const auto oldClip = renderer.getClipRect();
+  renderer.setClipRect(body.x, body.y, body.width, body.height);
+  drawCursor(renderer, cursor);
+  renderer.setClipRect(oldClip[0], oldClip[1], oldClip[2], oldClip[3]);
 }
 
 void drawDotStrip(const GfxRenderer& renderer, const Rect rect) {
@@ -293,6 +269,21 @@ void drawDotStrip(const GfxRenderer& renderer, const Rect rect) {
   for (int y = firstY; y < rect.y + rect.height; y += 4) {
     for (int x = firstX; x < rect.x + rect.width; x += 4) renderer.drawPixel(x, y, true);
   }
+}
+
+void drawDesktopTrashIcon(const GfxRenderer& renderer, const Rect desktop, const Rect icon) {
+  constexpr int bytesPerRow = 4;
+  if (icon.width != 32 || icon.height != 32 || desktop.width <= 0 || desktop.height <= 0) return;
+
+  const auto oldClip = renderer.getClipRect();
+  renderer.setClipRect(desktop.x, desktop.y, desktop.width, desktop.height);
+  for (int row = 0; row < icon.height; ++row) {
+    for (int col = 0; col < icon.width; ++col) {
+      const uint8_t byte = kDesktopTrashIcon[static_cast<size_t>(row * bytesPerRow + (col >> 3))];
+      if ((byte & (0x80U >> (col & 7))) != 0) renderer.drawPixel(icon.x + col, icon.y + row, true);
+    }
+  }
+  renderer.setClipRect(oldClip[0], oldClip[1], oldClip[2], oldClip[3]);
 }
 
 void drawRecentBookRow(const GfxRenderer& renderer, const Rect body, const int rowStep, const int index,
@@ -305,9 +296,10 @@ void drawRecentBookRow(const GfxRenderer& renderer, const Rect body, const int r
   renderer.fillRect(body.x + 2, rowY + 2, body.width - 4, std::max(1, rowHeight - 4), selected);
   if (index > 0) renderer.drawLine(body.x + 8, rowY, body.x + body.width - 9, rowY, true);
 
-  const int iconX = body.x + 10;
-  const int iconY = rowY + std::max(2, (rowHeight - 16) / 2);
-  const int textX = iconX + 25;
+  const int iconSize = std::min(homeIconSize(renderer), std::max(1, rowHeight - 4));
+  const int iconX = body.x + 15;
+  const int iconY = rowY + std::max(2, (rowHeight - iconSize) / 2);
+  const int textX = iconX + iconSize + 12;
   const int rightEdge = body.x + body.width - 10;
   const auto fonts = uiScaleSpec();
   const int titleHeight = renderer.getLineHeight(fonts.titleFontId);
@@ -316,7 +308,7 @@ void drawRecentBookRow(const GfxRenderer& renderer, const Rect body, const int r
   const RecentBook& book = recentBooks[static_cast<size_t>(index)];
   const int authorY = titleY + titleHeight + 2;
 
-  drawIcon(renderer, kBookIcon, iconX, iconY, selected);
+  drawIcon(renderer, kBookIcon, iconX, iconY, iconSize, selected);
   const auto oldClip = renderer.getClipRect();
   const int maxTextWidth = std::max(0, rightEdge - textX);
   renderer.setClipRect(textX, rowY, maxTextWidth, rowHeight);
@@ -361,7 +353,8 @@ void drawRecentBookRow(const GfxRenderer& renderer, const Rect body, const int r
 }
 
 void drawProgramMenuRow(const GfxRenderer& renderer, const Rect body, const int rowHeight, const int pageStart,
-                        const int index, const bool selected, const std::string& label, const UIIcon icon) {
+                        const int index, const bool selected, const std::string& label, const UIIcon icon,
+                        const Rect cursor) {
   if (rowHeight <= 0 || index < pageStart) return;
   const int visible = index - pageStart;
   const int y = body.y + visible * rowHeight;
@@ -372,10 +365,20 @@ void drawProgramMenuRow(const GfxRenderer& renderer, const Rect body, const int 
   const int rowX = body.x + rowInset;
   const int rowWidth = std::max(0, body.width - rowInset * 2);
   renderer.fillRect(rowX, y + 1, rowWidth, std::max(1, height - 2), selected);
-  const int iconY = y + std::max(0, (height - 16) / 2);
-  drawIcon(renderer, iconFor(icon), rowX + 7, iconY, selected);
-  const int textX = rowX + 32;
-  const int maxTextWidth = std::max(0, rowX + rowWidth - textX - 6);
+  const int iconSize = std::min(homeIconSize(renderer), std::max(1, height - 4));
+  const int iconX = rowX + 7;
+  const int iconY = y + std::max(0, (height - iconSize) / 2);
+  drawIcon(renderer, iconFor(icon), iconX, iconY, iconSize, selected);
+  int textX = iconX + iconSize + 9;
+  int textRight = rowX + rowWidth - 6;
+  if (y < cursor.y + cursor.height && cursor.y < y + height) {
+    if (cursor.x >= textX) {
+      textRight = std::min(textRight, cursor.x - 6);
+    } else if (cursor.x + cursor.width >= textX) {
+      textX = std::min(textRight, cursor.x + cursor.width + 6);
+    }
+  }
+  const int maxTextWidth = std::max(0, textRight - textX);
   const int fontId = uiScaleSpec().bodyFontId;
   const int textHeight = renderer.getLineHeight(fontId);
   const auto oldClip = renderer.getClipRect();
@@ -514,7 +517,8 @@ void Windows31Theme::drawDesktop(const GfxRenderer& renderer, const windows31_ho
   drawDotStrip(renderer, Rect{area.x, firstY, std::max(0, firstX - area.x), std::max(0, fullBottom - firstY)});
   drawDotStrip(renderer,
                Rect{fullRight, firstY, std::max(0, area.x + area.width - fullRight), std::max(0, fullBottom - firstY)});
-  drawCursor(renderer, Rect{layout.cursor.x, layout.cursor.y, layout.cursor.width, layout.cursor.height});
+  const auto trash = windows31_home::trashIconRect(layout);
+  drawDesktopTrashIcon(renderer, area, Rect{trash.x, trash.y, trash.width, trash.height});
 }
 
 void Windows31Theme::drawHomeRecentBooks(GfxRenderer& renderer, const Rect rect,
@@ -596,12 +600,18 @@ bool Windows31Theme::redrawHomeSelection(GfxRenderer& renderer, const windows31_
   if (previousMenu) {
     renderer.setClipRect(programBody.x, programBody.y, programBody.width, programBody.height);
     drawProgramMenuRow(renderer, programBody, layout.menuRowHeight, pageStart, previousMenuIndex, false,
-                       buttonLabel(previousMenuIndex), rowIcon(previousMenuIndex));
+                       buttonLabel(previousMenuIndex), rowIcon(previousMenuIndex),
+                       Rect{layout.cursor.x, layout.cursor.y, layout.cursor.width, layout.cursor.height});
   }
   if (selectedMenu) {
     renderer.setClipRect(programBody.x, programBody.y, programBody.width, programBody.height);
     drawProgramMenuRow(renderer, programBody, layout.menuRowHeight, pageStart, selectedMenuIndex, true,
-                       buttonLabel(selectedMenuIndex), rowIcon(selectedMenuIndex));
+                       buttonLabel(selectedMenuIndex), rowIcon(selectedMenuIndex),
+                       Rect{layout.cursor.x, layout.cursor.y, layout.cursor.width, layout.cursor.height});
+  }
+  if (previousMenu || selectedMenu) {
+    drawProgramCursor(renderer, programBody,
+                      Rect{layout.cursor.x, layout.cursor.y, layout.cursor.width, layout.cursor.height});
   }
 
   if (previousRecent != selectedRecent) {
@@ -634,8 +644,10 @@ void Windows31Theme::drawButtonMenu(GfxRenderer& renderer, const Rect rect, cons
   for (int visible = 0; visible < visibleCount; ++visible) {
     const int index = pageStart + visible;
     drawProgramMenuRow(renderer, body, layout.menuRowHeight, pageStart, index, index == selectedIndex,
-                       buttonLabel(index), rowIcon(index));
+                       buttonLabel(index), rowIcon(index),
+                       Rect{layout.cursor.x, layout.cursor.y, layout.cursor.width, layout.cursor.height});
   }
+  drawProgramCursor(renderer, body, Rect{layout.cursor.x, layout.cursor.y, layout.cursor.width, layout.cursor.height});
   renderer.setClipRect(previousClip[0], previousClip[1], previousClip[2], previousClip[3]);
 }
 

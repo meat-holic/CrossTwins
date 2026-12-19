@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 
@@ -219,6 +220,102 @@ class Windows31ScreenOptInTest(unittest.TestCase):
         self.assertIn("renderer.setClipRect(windowBody->x, windowBody->y, windowBody->width, windowBody->height)", web_content)
         self.assertIn("Windows31Theme::drawWindows31ButtonHints", web_content)
         self.assertIn("QrUtils::drawQrCode", web_content)
+
+    def test_windows31_home_cursor_is_redrawn_after_full_and_partial_menu_rows(self):
+        theme = self.read("src/components/themes/windows31/Windows31Theme.cpp")
+        desktop = self.function_body(theme, "void Windows31Theme::drawDesktop(")
+        full_menu = self.function_body(theme, "void Windows31Theme::drawButtonMenu(")
+        partial = self.function_body(theme, "bool Windows31Theme::redrawHomeSelection(")
+        cursor = self.function_body(theme, "void drawProgramCursor(")
+
+        self.assertNotIn("drawCursor", desktop)
+        full_row = full_menu.index("drawProgramMenuRow(")
+        full_cursor = full_menu.index("drawProgramCursor(")
+        full_clip_restore = full_menu.rindex("renderer.setClipRect(previousClip")
+        self.assertLess(full_row, full_cursor)
+        self.assertLess(full_cursor, full_clip_restore)
+
+        partial_rows = partial.rindex("drawProgramMenuRow(")
+        partial_cursor = partial.index("drawProgramCursor(")
+        partial_restore = partial.rindex("renderer.setClipRect(previousClip")
+        self.assertLess(partial_rows, partial_cursor)
+        self.assertLess(partial_cursor, partial_restore)
+        self.assertIn("if (previousMenu || selectedMenu)", partial)
+        self.assertIn("drawCursor(renderer, cursor)", cursor)
+        self.assertIn("renderer.setClipRect(body.x, body.y, body.width, body.height)", cursor)
+
+    def test_windows31_home_cursor_area_is_reserved_from_menu_text(self):
+        theme = self.read("src/components/themes/windows31/Windows31Theme.cpp")
+        row = self.function_body(theme, "void drawProgramMenuRow(")
+        home = self.read("src/activities/home/HomeActivity.cpp")
+        redraw = self.function_body(home, "void HomeActivity::render(")
+        selection_branch_start = redraw.index("if ((minimalTheme || windows31Theme) && homeSelectionRedraw.canRedrawSelection())")
+        selection_branch_end = redraw.index("renderer.clearScreen();", selection_branch_start)
+        selection_branch = redraw[selection_branch_start:selection_branch_end]
+
+        self.assertIn("cursor.x >= textX", row)
+        self.assertIn("cursor.x - 6", row)
+        self.assertIn("cursor.x + cursor.width + 6", row)
+        self.assertIn("renderer.truncatedText(fontId, displayLabel, maxTextWidth)", row)
+        self.assertEqual(selection_branch.count("renderer.displayBuffer(HalDisplay::FAST_REFRESH)"), 1)
+        self.assertNotIn("displayBuffer(HalDisplay::FULL_REFRESH)", selection_branch)
+
+    def test_windows31_home_cursor_uses_the_rasterized_one_pixel_halo(self):
+        theme = self.read("src/components/themes/windows31/Windows31Theme.cpp")
+        cursor = self.function_body(theme, "void drawCursor(")
+        raster = self.read("src/components/themes/windows31/Windows31CursorRaster.h")
+        render = self.function_body(raster, "void drawCursorPixels(")
+
+        self.assertIn("drawCursorPixels(windows31_home::Rect{rect.x, rect.y, rect.width, rect.height}", cursor)
+        self.assertIn("sourceY = y - 1; sourceY <= y + 1", render)
+        self.assertIn("sourceSpans[sourceIndex].left - 1", render)
+        self.assertIn("sourceSpans[sourceIndex].right + 1", render)
+        self.assertIn("if (!inOutline) drawPixel(x, y, CursorPixelLayer::Halo)", render)
+        self.assertLess(render.index("CursorPixelLayer::Halo"), render.index("CursorPixelLayer::Outline"))
+        self.assertLess(render.index("CursorPixelLayer::Outline"), render.index("CursorPixelLayer::Interior"))
+
+    def test_windows31_trash_icon_is_bitpacked_and_painted_under_the_windows(self):
+        theme = self.read("src/components/themes/windows31/Windows31Theme.cpp")
+        icon = re.search(r"kDesktopTrashIcon = \{(.*?)\};", theme, re.S)
+        self.assertIsNotNone(icon)
+        self.assertEqual(len(re.findall(r"0x[0-9A-Fa-f]{2}", icon.group(1))), 128)
+
+        desktop = self.function_body(theme, "void Windows31Theme::drawDesktop(")
+        trash = self.function_body(theme, "void drawDesktopTrashIcon(")
+        self.assertLess(desktop.index("drawDotStrip("), desktop.index("drawDesktopTrashIcon("))
+        self.assertIn("row * bytesPerRow + (col >> 3)", trash)
+        self.assertIn("0x80U >> (col & 7)", trash)
+
+        home = self.function_body(self.read("src/activities/home/HomeActivity.cpp"), "void HomeActivity::render(")
+        desktop_paint = home.index("Windows31Theme::drawDesktop(")
+        recent_paint = home.index("GUI.drawHomeRecentBooks(", desktop_paint)
+        menu_paint = home.index("GUI.drawButtonMenu(", recent_paint)
+        self.assertLess(desktop_paint, recent_paint)
+        self.assertLess(recent_paint, menu_paint)
+
+    def test_windows31_recent_count_is_removed_from_program_menu_layout_count(self):
+        theme = self.read("src/components/themes/windows31/Windows31Theme.h")
+        home = self.function_body(self.read("src/activities/home/HomeActivity.cpp"), "void HomeActivity::render(")
+        self.assertIn("metrics.homeContinueReadingInMenu = false", theme)
+        self.assertIn("getMenuItemCount() - (metrics.homeContinueReadingInMenu ? 0 : static_cast<int>(recentBooks.size()))",
+                      home)
+        self.assertIn("Windows31Theme::homeLayout(renderer, renderedMenuCount)", home)
+
+    def test_windows31_home_icons_keep_1bpp_decode_contract_and_only_scale_at_home(self):
+        theme = self.read("src/components/themes/windows31/Windows31Theme.cpp")
+        arrays = re.findall(r"constexpr uint8_t k\w+Icon\[32\] = \{(.*?)\};", theme, re.S)
+        self.assertEqual(len(arrays), 6)
+        for contents in arrays:
+            values = re.findall(r"0x[0-9A-Fa-f]{2}", contents)
+            self.assertEqual(len(values), 32)
+
+        draw_icon = self.function_body(theme, "void drawIcon(")
+        self.assertIn("const int sourceRow = row * 16 / size", draw_icon)
+        self.assertIn("const int sourceCol = col * 16 / size", draw_icon)
+        self.assertIn("bitmap[sourceRow * 2 + (sourceCol >> 3)]", draw_icon)
+        self.assertIn("7 - (sourceCol & 7)", draw_icon)
+        self.assertIn("return std::clamp((renderer.getScreenWidth() * 50 + 500) / 1000, 16, 24)", theme)
+        self.assertIn("return freeink::ui::BitmapRef{data, 16, 16, freeink::ui::BitmapFormat::Mask1}", theme)
 
 
 if __name__ == "__main__":
