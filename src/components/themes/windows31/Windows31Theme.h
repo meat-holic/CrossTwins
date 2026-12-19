@@ -18,7 +18,6 @@ constexpr ThemeMetrics values = [] {
   metrics.homeCoverTileHeight = 0;
   metrics.homeRecentBooksCount = 2;
   metrics.homeContinueReadingInMenu = false;
-  metrics.menuSpacing = 0;
   return metrics;
 }();
 }  // namespace Windows31Metrics
