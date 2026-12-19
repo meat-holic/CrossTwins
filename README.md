@@ -1,316 +1,220 @@
 # CrossTwins
 
-[![Fund contributors](https://img.shields.io/badge/%F0%9F%91%91_Fund_contributors-royalty.dev-BB953A?style=for-the-badge&labelColor=1a1a1a)](https://app.royalty.dev/crosspoint-reader/crosspoint-reader)
+**한국어 독서 환경에 중점을 둔 CrossPoint Reader 기반 전자책 리더 펌웨어**
 
-CrossTwins is a Korean-focused CrossPoint Reader firmware fork for supported e-readers. It keeps the reader open and hackable while restoring the CrossTwins logo, OTA update path, and release assets for this project.
+CrossTwins는 오픈소스 전자책 리더 펌웨어인 CrossPoint Reader를 기반으로 한국어 사용자 환경, EPUB 조판, 독서 편의 기능 및 사용자 인터페이스를 개선하는 프로젝트입니다.
 
-## CrossTwins 2.0.0
+CrossPoint Reader의 기본 기능과 설계 방향을 존중하면서 한국어 독서 환경에 필요한 기능을 추가하고, 지속적으로 업스트림의 변경사항을 반영하고 있습니다.
 
-CrossTwins 2.0.0 is based on CrossPoint Reader 2.0.0 and keeps the Korean-first workflow developed for this fork. Features already present in the RC3 line include:
+## 최신 릴리스
 
-- English and Korean UI, Pretendard UI font, CJK text handling, and user fonts loaded from the SD card.
-- EPUB paragraph indentation, wrapped long titles, natural sorting of numbered filenames, and next-book navigation.
-- Recent-book progress in the Lyra home screen and an image slideshow for BMP and PNG files.
-- BLE page turners with configurable key mappings, plus the existing Wi-Fi, Web UI, and OTA workflows.
+**CrossTwins 2.1.0 Stable**
 
-The Gallaemok DOS home theme was ported after RC3 and is retained alongside Lyra, RoundedRaff, and Minimal.
-Its home screen includes a sysinfo panel for free and largest contiguous default heap, CPU clock frequency in MHz (not
-utilization), uptime, and the internal SoC temperature when supported; unsupported or failed temperature readings are
-marked unavailable.
+CrossPoint Reader 2.1.0 Stable을 기반으로 합니다.
 
-Firmware builds target X3/X4, X4 Pro, X4C, Sticky, PaperMono, Metalio E-Ink 4, eego A4, and Picco. Build support does not by itself confirm behavior on a physical device; release notes identify any device checks that were not performed.
+최신 펌웨어와 상세 변경사항은 GitHub Releases에서 확인하실 수 있습니다.
 
-### Build targets include:
+https://github.com/meat-holic/CrossTwins/releases/latest
 
-- **ESP32C3-based** Xteink X4 and X3.
-- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Boox Picco.
+## 공식 지원 기기
 
-Check [our Devices page](https://crosspointreader.com/devices) for the full list.
+CrossTwins는 다음 기기를 대상으로 공식 펌웨어를 배포합니다.
 
-![CrossPoint Reader running on Xteink device](./docs/images/cover.jpg)
+| 제조사 | 기기 | 프로세서 | 펌웨어 구분 |
+|---|---|---|---|
+| Xteink | X3 | ESP32-C3 | x3-x4 |
+| Xteink | X4 | ESP32-C3 | x3-x4 |
+| Xteink | X4 Pro | ESP32-S3 | x4pro |
+| Xteink | X4 Classic (X4C) | ESP32-S3 | x4c |
+| Seeed Studio | reTerminal Sticky | ESP32-S3 | sticky |
+| M5Stack | PaperMono | ESP32-S3 | papermono |
 
-> If you're planning to buy an Xteink device, consider purchasing an **X3/X4 Developer Edition** through https://crosspointreader.com. CrossPoint receives a small share of each sale, helping fund development costs.
+X3와 X4는 동일한 펌웨어를 사용합니다.
 
-## What can CrossPoint do?
+공식 배포 대상은 CrossTwins에서 펌웨어 바이너리를 제공하는 기기를 의미합니다. 모든 기기에서 동일한 수준의 실기기 검증이 이루어졌음을 의미하지는 않습니다.
 
-- **Reader engine**: EPUB 2/3 rendering with embedded-style option, image handling, hyphenation, kerning, adaptive table layouts, native CJK ruby annotations, chapter navigation, footnotes, bookmarks, dictionary lookups ([StarDict](docs/dictionary.md)), go-to-percent, auto page turn, orientation control, focus reading, KOReader progress sync and more.
+CrossPoint Reader에서 지원하는 다른 기기는 CrossTwins의 공식 배포 대상에 포함되지 않을 수 있습니다.
 
-- **Various formats**: native handling for `.epub`, `.xtc/.xtch`, `.txt`, and `.bmp`.
+## 주요 기능
 
-- **Touch reading**: follow EPUB links and look up words in the dictionary on touch-enabled devices.
+### 한국어 독서 환경
 
-- **Highlights and clippings**: highlight text in EPUBs and save excerpts as clippings. Use the reader menu on button devices, or hold a word and drag the selection handles on touch devices. Look up selected words or phrases in the dictionary. Enable Sync Clippings to sync saved excerpts through a compatible CrossPoint Sync server. See [Clippings and Highlights](USER_GUIDE.md#53-clippings-and-highlights).
+- 한국어 및 영어 사용자 인터페이스
+- Pretendard 기반 UI 글꼴
+- 한국어 및 CJK 문자 렌더링
+- SD 카드 사용자 글꼴 지원
+- EPUB 문단 첫 줄 들여쓰기 설정
+- 긴 도서 제목의 여러 줄 표시
+- 숫자가 포함된 파일명의 자연 정렬
+- 다음 도서로 이동하는 연속 독서 기능
 
-- **Screenshots.**
+### EPUB 조판 및 독서 기능
 
-- **Custom fonts**: install your favorite fonts on the SD card.
+CrossPoint Reader의 EPUB 렌더링 엔진과 독서 기능을 기반으로 합니다.
 
-- **Tilt page turn (X3 and Sticky)**.
+- EPUB 2/3 지원
+- EPUB 내장 스타일 및 글꼴 지원
+- 사용자 글꼴, 글자 크기, 줄 간격 및 여백 설정
+- 문단 들여쓰기 설정
+- 이미지 및 표 렌더링
+- 목차 및 챕터 이동
+- 각주 탐색
+- 북마크 및 클리핑
+- StarDict 사전
+- 자동 페이지 넘김
+- 화면 방향 설정
+- KOReader 독서 진행도 동기화
 
-- **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
+일부 기능은 기기의 하드웨어 구성에 따라 지원 범위가 다를 수 있습니다.
 
-- **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
+### 독서 보조 기능
 
-- **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
+독서 중 시선 이동과 읽고 있는 위치를 쉽게 파악할 수 있도록 보조 기능을 제공합니다.
 
-- **Wireless workflows**:
-  
-  - File transfer web UI
-  - EPUB Optimizer
-  - Web settings UI/API (edit many device settings from browser)
-  - WebSocket fast uploads
-  - WebDAV handler
-  - AP mode (hotspot) and STA mode (join existing Wi-Fi), both with QR helpers
-  - Calibre wireless connect flow
-  - OPDS browser with saved servers (up to 8), search, pagination, and direct download
-  - OTA update checks and installs from GitHub releases
+- **독서 가이드라인:** 본문에 가이드선을 표시합니다. 얇은·굵은 실선, 점선·파선 및 표시 위치를 선택할 수 있습니다.
+- **줄 짚어 읽기:** 현재 읽고 있는 줄을 표시하고 물리 버튼을 이용해 읽기 위치를 이동할 수 있습니다.
+- **Assist 설정:** 독서 보조 기능을 별도의 설정 영역에서 관리할 수 있습니다.
 
-- **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff, Gallaemok DOS, Minimal), sleep screen modes including transparent overlays, front/side button remapping, status bar controls including the Memory Monitor's free heap/largest-block diagnostics, power-button behavior, refresh cadence, and more. Minimal places recent-book details above a text menu, supports left/center/right menu alignment, and can display an optional SD-card BMP behind the center content.
+독서 보조 기능은 사용자의 필요에 따라 활성화하거나 비활성화할 수 있습니다.
 
-- **Localization**: 34 UI languages and counting, including CJK font fallback and RTL support.
+## 사용자 인터페이스 및 테마
 
-- **SD card plugins**: install plugins for book catalogs, downloads, and tools in the device's web interface. Enable Plugins under Settings → Connectivity to show them on Home. On-device plugins use existing firmware screens and operations. JavaScript runs in a browser on your phone or computer, and its page must stay open while it works. Plugins follow [CrossPoint's reading-focused scope](SCOPE.md#out-of-scope). See the [plugin guide](docs/sd-plugins.md).
+CrossTwins는 전자잉크 디스플레이의 특성과 물리 버튼 조작 환경을 고려한 다양한 테마를 제공합니다.
 
-### Coming soon:
+### Lyra
 
-- More themes.
+도서 표지와 최근 읽은 책을 중심으로 구성된 사용자 인터페이스입니다.
 
-- Much more! stay tuned.
+최근 읽은 도서의 독서 진행도를 확인할 수 있습니다.
 
----
+### 갈래목 (Gallaemok DOS)
 
-## USB-locked devices (Xteink Unlocker)
+DOS 환경을 모티브로 제작한 텍스트 중심 테마입니다.
 
-Some Xteink units purchased from third-party stores (e.g. AliExpress) ship with USB flashing locked from the factory.
-If your device is locked, you will need to use the **Xteink Unlocker** tool available at
-https://crosspointreader.com/#unlock-tool before you can flash CrossPoint.
+- 레트로 컴퓨터 스타일의 인터페이스
+- 시스템 정보 패널
+- 가용 힙 메모리 및 최대 연속 할당 가능 메모리 표시
+- CPU 클럭 및 가동 시간 표시
+- 지원 기기의 내부 SoC 온도 표시
 
-**You do not need this tool if you bought your device directly from xteink.com.** Those units are not locked.
+### Minimal
 
-**Not sure if your device is locked?** Power it on, connect the USB-C cable, and try flashing via the web flasher first (see
-[Install firmware](#install-firmware) below). If the browser's serial device picker does not show your device, try a different
-USB port or browser before assuming the device is locked. Only reach for the unlocker if the device still doesn't appear.
+간결한 화면 구성과 배경 이미지 활용을 중심으로 제작한 테마입니다.
 
-> ### ⚠️ WARNING: READ THIS BEFORE USING THE UNLOCKER ⚠️
-> 
-> **The only officially supported firmwares in the unlock tool are CrossPoint and CrossInk.**
-> 
-> Flashing any other firmware on a USB-locked device may **permanently brick the device** or leave it **permanently
-> stuck on that firmware with no recovery path**. Once USB flashing is re-locked, your only way back is via OTA, and if
-> the firmware you flashed doesn't support OTA, **there is no way out**.
+배경 이미지 캐시를 이용해 반복적인 화면 갱신 과정에서 불필요한 이미지 처리 작업을 줄입니다.
 
-## Install firmware
+### Windows 3.1
 
-### Web installer (recommended)
+Windows 3.1의 프로그램 관리자와 고전적인 데스크톱 환경을 모티브로 제작한 테마입니다.
 
-1. Connect your device to your computer via USB-C and wake/unlock the device
-2. Go to https://crosspointreader.com/#flash-tools, select your device (X3, X4, Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono), then use **Custom .bin** to upload the matching firmware from the [CrossTwins releases page](https://github.com/meat-holic/CrossTwins/releases/latest).
+- 독립된 최근 읽은 책 및 프로그램 관리자 창
+- 고전적인 제목 표시줄과 창 테두리
+- 레트로 스타일의 아이콘과 메뉴
+- 파일 탐색기, 서재, 설정 및 대화상자에 적용된 테마 디자인
 
-### Web installer (specific version)
+마우스 커서와 휴지통 등의 요소는 테마의 시각적 장식이며, 실제 마우스 조작이나 데스크톱 운영체제 기능을 제공하지 않습니다.
 
-1. Connect your device to your computer via USB-C and wake/unlock the device
-2. Download the `crosstwins-<version>-<device>.bin` file for your device from [CrossTwins Releases](https://github.com/meat-holic/CrossTwins/releases), or compile yourself.
-3. Go to https://crosspointreader.com/#flash-tools, select your device, click "Custom .bin" and upload the firmware file.
+## 지원 파일 형식
 
-### Revert to Official Firmware
+| 형식 | 용도 |
+|---|---|
+| EPUB | 전자책 |
+| XTC / XTCH | 전자잉크 디스플레이용 전자책 |
+| TXT | 일반 텍스트 문서 |
+| MD | Markdown 문서 |
+| BMP / PNG | 이미지 및 슬라이드쇼 |
 
-To revert to the official firmware, you can also flash the latest official firmware using https://crosspointreader.com/#flash-tools.
+파일의 구성과 기기의 메모리 및 하드웨어 특성에 따라 지원 범위가 달라질 수 있습니다.
 
-### Command line
+## 연결 및 편의 기능
 
-1. Install [`esptool`](https://github.com/espressif/esptool):
+- Wi-Fi 연결
+- 웹 인터페이스를 통한 파일 관리
+- OTA 펌웨어 업데이트
+- SD 카드를 이용한 펌웨어 업데이트
+- OPDS 도서 탐색
+- Bluetooth 페이지 터너 및 버튼 매핑
+- 지원 기기의 기울기 기반 페이지 넘김
+- 지원 기기의 터치 조작
+- 화면 캡처
 
-```bash
-pip install esptool
-```
+## 펌웨어 설치 및 업데이트
 
-2. Download the `crosstwins-<version>-<device>.bin` firmware file for your device from the [CrossTwins releases page](https://github.com/meat-holic/CrossTwins/releases/latest).
-3. Connect your device via USB-C.
-4. Find the device port. On Linux, run `dmesg` after connecting. On macOS:
+1. GitHub Releases에서 최신 릴리스를 확인합니다.
+2. 사용 중인 기기에 해당하는 펌웨어를 다운로드합니다.
+3. 기존 SD 카드의 사용자 데이터를 백업합니다.
+4. 기기에서 지원하는 펌웨어 설치 또는 업데이트 방법을 이용합니다.
+5. 업데이트 후 기기의 버전 정보와 기존 독서 데이터를 확인합니다.
 
-```bash
-log stream --predicate 'subsystem == "com.apple.iokit"' --info
-```
+기존 CrossTwins 사용자는 지원되는 OTA 업데이트 기능을 이용할 수 있습니다.
 
-5. Flash an X3 or X4:
+다른 기기용 펌웨어를 설치하지 않도록 주의해 주세요.
 
-```bash
-esptool.py --chip esp32c3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
+## 사용자 데이터 및 호환성
 
-   Flash an Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono:
+CrossTwins는 정상적인 전방 업데이트 과정에서 기존 독서 데이터와 사용자 설정을 유지하는 것을 목표로 합니다.
 
-```bash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
+다만 다음 사항에 유의해 주세요.
 
-### Manual
+- 업데이트 과정에서 EPUB 캐시가 재생성될 수 있습니다.
+- 캐시 재생성으로 인해 업데이트 후 처음 책을 열 때 시간이 더 걸릴 수 있습니다.
+- EPUB 파일의 크기 또는 수정 시간이 변경되면 기존 독서 진행도에 접근하지 못할 수 있습니다.
+- 이전 버전으로의 다운그레이드 및 재업그레이드 과정에서 데이터 병합을 보장하지 않습니다.
+- CrossPoint Reader 및 다른 포크와의 사용자 데이터 호환성을 보장하지 않습니다.
 
-See [Development quick start](#development-quick-start) below.
+펌웨어 업데이트 전 SD 카드의 전체 데이터를 백업하는 것을 권장합니다.
 
----
+현재 공식 배포 펌웨어에서는 Readium LCP 보호 도서의 신규 기기 등록이 지원되지 않습니다. 일반적인 DRM-free 도서 이용에는 이 제한이 적용되지 않습니다.
 
-## Custom SD-card fonts
+## 개발 방향
 
-On devices with external RAM enabled in CrossPoint, copy `.ttf`, `.otf`, or `.ttc` files to the SD card and select them as reader fonts. Put one file in `/fonts/` or `/.fonts/`, or put one family's files in a subfolder. See the [SD card font guide](./docs/sd-card-fonts.md) for the folder layout and styles.
+CrossTwins는 다음 원칙을 바탕으로 개발합니다.
 
-On other devices, convert the font to `.cpfont` first. `.cpfont` files also work on devices with external RAM enabled and have better performance. No firmware reflash is needed to add fonts.
+- 한국어 독서 환경 개선
+- 전자잉크 디스플레이에 적합한 사용자 인터페이스
+- 제한된 하드웨어 자원을 고려한 구현
+- 기존 독서 기능 및 사용자 데이터의 안정성
+- CrossPoint Reader 업스트림과의 지속적인 호환성 유지
+- 불필요한 코드 변경을 최소화하는 개발 방식
 
-To make `.cpfont` files:
+CrossTwins는 CrossPoint Reader를 대체하는 별도의 플랫폼이 아니라, 한국어 독서 환경에 중점을 둔 파생 프로젝트입니다.
 
-1. Go to https://crosspointreader.com/fonts and open the "SD-card font builder" form.
-2. Upload up to four styles (regular, bold, italic, bold-italic), set the family name, point sizes, and Unicode range.
-3. Download the generated `.cpfont` files.
-4. Copy them to your SD card under `/fonts/YourFont/` (or `/.fonts/YourFont/` to hide the folder).
-5. Select the font on the device from the font settings.
+## 버그 제보 및 기능 제안
 
-Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` script unmodified, so output matches a local host build.
+버그 제보와 기능 제안은 GitHub Issues를 이용해 주세요.
 
----
+https://github.com/meat-holic/CrossTwins/issues
 
-## Documentation
+버그 제보 시 다음 정보를 함께 제공해 주시면 문제 확인에 도움이 됩니다.
 
-- [User Guide](./USER_GUIDE.md)
-- [Web server usage](./docs/webserver.md)
-- [Web server endpoints](./docs/webserver-endpoints.md)
-- [Project scope](./SCOPE.md)
-- [Contributing docs](./docs/contributing/README.md)
-- [Touch and UI development](./docs/contributing/touch-and-ui.md) - how to build new screens on the FreeInkUI activity bases (UiListActivity and friends), plus build envs for the non-Xteink touch devices
+- 사용 중인 기기
+- CrossTwins 펌웨어 버전
+- 문제 발생 상황 및 재현 방법
+- 관련 설정
+- 가능한 경우 화면 사진 또는 로그
 
----
+CrossTwins에서만 발생하는 문제는 CrossTwins 저장소에 제보해 주세요.
 
-## Development quick start
+## 업스트림 프로젝트
 
-### Prerequisites
+CrossTwins는 다음 오픈소스 프로젝트를 기반으로 개발됩니다.
 
-- [pioarduino PlatformIO Core](https://github.com/pioarduino/platformio-core) or [VS Code + pioarduino IDE](https://github.com/pioarduino/pioarduino-vscode-ide)
-- Python 3.8+
-- `clang-format` 21
-- USB-C cable supporting data transfer
+- **CrossPoint Reader**  
+  https://github.com/crosspoint-reader/crosspoint-reader
 
-### Setup
+- **Free-Ink SDK**  
+  https://github.com/Free-Ink/freeink-sdk
 
-```bash
-git clone --recursive https://github.com/crosspoint-reader/crosspoint-reader
-cd crosspoint-reader
+CrossPoint Reader와 Free-Ink SDK의 개발자 및 모든 기여자에게 감사드립니다.
 
-# if cloned without --recursive:
-git submodule update --init --recursive
-```
+CrossPoint Reader의 개발을 후원하고 싶으신 분은 다음 페이지를 이용하실 수 있습니다.
 
-### Nix/NixOS
+https://app.royalty.dev/crosspoint-reader/crosspoint-reader
 
-Nix/NixOS users can enter the development shell with either `nix develop` (flakes) or `nix-shell`:
+## 라이선스
 
-```bash
-nix develop -f nix
-# or
-nix-shell nix
-```
+CrossTwins는 CrossPoint Reader의 라이선스 정책을 따릅니다.
 
-To flash a connected ESP32-C3 device, enable PlatformIO's udev rules in your NixOS configuration:
+기본 소스 코드는 MIT 라이선스를 따르며, 별도의 라이선스가 적용되는 서드파티 라이브러리, 글꼴, 아이콘 및 기타 리소스는 각각의 라이선스 조건을 따릅니다.
 
-```nix
-services.udev.packages = with pkgs; [ platformio-core.udev ];
-```
-
-After rebuilding the system configuration, reconnect the device or reload udev rules.
-
-### Build / flash / monitor
-
-```bash
-pio run --target upload
-```
-
-### Contributor pre-PR checks
-
-```bash
-./bin/clang-format-fix
-pio check -e default
-pio run -e default
-```
-
-### Debugging
-
-After flashing the new features, it’s recommended to capture detailed logs from the serial port.
-
-First, make sure all required Python packages are installed:
-
-```python
-python3 -m pip install pyserial colorama matplotlib
-```
-
-After that run the script:
-
-```sh
-# For Linux
-# This was tested on Debian and should work on most Linux systems.
-python3 scripts/debugging_monitor.py
-
-# For macOS
-python3 scripts/debugging_monitor.py /dev/cu.usbmodem2101
-```
-
-Minor adjustments may be required for Windows.
-
----
-
-## Internals
-
-CrossPoint Reader is pretty aggressive about caching data down to the SD card to minimise RAM usage. The ESP32-C3 only has ~380KB of usable RAM, so we have to be careful. A lot of the decisions made in the design of the firmware were based on this constraint.
-
-### Data caching
-
-The first time chapters of a book are loaded, they are cached to the SD card. Subsequent loads are served from the
-cache. This cache directory exists at `.crosspoint` on the SD card. The structure is as follows:
-
-```text
-.crosspoint/
-├── epub_<hash>/         # one directory per book, named by content hash
-│   ├── progress.bin     # reading position (chapter, page, etc.)
-│   ├── cover.bmp        # generated cover image
-│   ├── book.bin         # metadata: title, author, spine, TOC
-│   ├── css_rules.cache  # parsed CSS rule cache
-│   ├── img_*            # rendered image cache files
-│   └── sections/        # per-chapter layout cache
-│       ├── 0.bin
-│       ├── 1.bin
-│       └── ...
-├── settings.json        # device settings
-├── state.json           # resume/runtime state
-└── recent.json          # recent books list
-```
-
-Removing `/.crosspoint` clears all cached metadata and forces a full regeneration on next open. Book deletes, overwrites, and moves done through the firmware or web UI clear or re-key matching caches; manual SD-card edits may leave stale cache directories behind.
-
-For more details on the internal file structures, see the [file formats document](./docs/file-formats.md).
-
----
-
-## Contributing
-
-Contributions are welcome. If you're new to the codebase, start with the [contributing docs](./docs/contributing/README.md). For things to work on, check the [ideas discussion board](https://github.com/crosspoint-reader/crosspoint-reader/discussions/categories/ideas) — leave a comment before starting so we don't duplicate effort.
-
-Everyone here is a volunteer, so please be respectful and patient. For governance and community expectations, see [GOVERNANCE.md](./GOVERNANCE.md).
-
----
-
-## Community forks
-
-One of the best things about open source is that anyone can take the code in a different direction. If you need something outside CrossPoint's [scope](./SCOPE.md), check out the community forks:
-
-- [CrossInk](https://github.com/uxjulia/CrossInk) — UX focused with minimal reading stats and broader customizations for the reading experience.
-
-- [papyrix-reader](https://github.com/bigbag/papyrix-reader) — Adds FB2 and MD format support. Actively maintained with Arabic script support. Custom themes.
-
-- [inx](https://github.com/obijuankenobiii/inx) — Completely reimagines the user interface with tabbed navigation.
-
-- [Witch(hunt) Reader](https://github.com/jpirnay/witchhunt-reader) — More faithful CSS styling and background work for slightly snappier interaction. Weather information panel. Markdown support.
-
-**Note:** Many of these features will make their way into CrossPoint over time. Each project chooses its own priorities and tradeoffs.
-
-Want to build your own device? Be sure to check out the [Silkscreen](https://silkscreenreader.com) project or [OnePage Reader](https://github.com/MoveCall/onepage-reader).
-
----
-
-CrossPoint Reader is **not affiliated with Xteink or any device manufacturer**.
+자세한 내용은 저장소 및 공식 릴리스에 포함된 LICENSE 파일을 확인해 주세요.
