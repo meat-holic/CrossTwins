@@ -21,6 +21,7 @@
 #include "TextSettingsPreview.h"
 #include "components/UITheme.h"
 #include "components/UiAppHost.h"
+#include "components/themes/windows31/Windows31ScreenLayout.h"
 #include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 
@@ -84,11 +85,6 @@ Rect windows31TextSettingsFrame(const GfxRenderer& renderer, const int topEdge) 
   return Windows31Theme::screenWindowRect(renderer, topEdge, safe.y + safe.height);
 }
 
-void setWindowBodyMargin(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const Rect body) {
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
-      static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
-}
 }  // namespace
 
 TextSettingsActivity::TextSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -292,7 +288,8 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   if (windows31) {
     const Rect tabFrame = windows31TextSettingsFrame(renderer, tabTop);
     const Rect body = Windows31Theme::windowBodyRect(tabFrame, Windows31Theme::windowTitleBarHeight(renderer));
-    setWindowBodyMargin(screen, renderer, body);
+    const auto insets = windows31_ui::bodyInsets(body, renderer.getScreenWidth(), renderer.getScreenHeight());
+    screen.setContentMarginFromScreen(fui::Insets{insets.top, insets.right, insets.bottom, insets.left});
     buildTabBar(screen, fui::Rect{static_cast<int16_t>(body.x), static_cast<int16_t>(body.y),
                                   static_cast<int16_t>(body.width), static_cast<int16_t>(body.height)});
   } else {

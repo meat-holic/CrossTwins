@@ -20,6 +20,7 @@
 #include "activities/RenderLock.h"
 #include "components/UITheme.h"
 #include "components/UiAppHost.h"
+#include "components/themes/windows31/Windows31ScreenLayout.h"
 #include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 
@@ -85,12 +86,6 @@ Rect windows31AboutFrame(const GfxRenderer& renderer) {
   const Rect safe = theme.getScreenSafeArea(renderer, true, false);
   const Rect header = theme.getHeaderRect(renderer, true, false);
   return Windows31Theme::screenWindowRect(renderer, header.y + header.height, safe.y + safe.height);
-}
-
-void setWindowBodyMargin(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const Rect body) {
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
-      static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
 }
 
 // "14.5 GB" / "35 MB": GiB with one decimal, MiB below 1 GiB.
@@ -246,8 +241,9 @@ void AboutActivity::buildScreen(UiScreen& screen) {
   const bool windows31 = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
   if (windows31) {
     const Rect frame = windows31AboutFrame(renderer);
-    setWindowBodyMargin(screen, renderer,
-                        Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer)));
+    const Rect body = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
+    const auto insets = windows31_ui::bodyInsets(body, renderer.getScreenWidth(), renderer.getScreenHeight());
+    screen.setContentMarginFromScreen(fui::Insets{insets.top, insets.right, insets.bottom, insets.left});
   } else {
     screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
                                                   static_cast<int16_t>(metrics.buttonHintsHeight), 0});

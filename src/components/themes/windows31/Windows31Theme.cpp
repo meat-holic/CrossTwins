@@ -192,7 +192,8 @@ void drawWindowTitleBarInternal(const GfxRenderer& renderer, const Rect rect, co
   const int titleY = rect.y + 3;
   const int titleWidth = rect.width - 6;
   const int titleHeight = std::min(titleBarHeight, rect.height - 7);
-  renderer.fillRect(titleX, titleY, titleWidth, titleHeight, active);
+  const auto ink = windows31_home::titleBarInk(active);
+  renderer.fillRect(titleX, titleY, titleWidth, titleHeight, ink.backgroundBlack);
   renderer.drawLine(titleX, titleY + titleHeight, titleX + titleWidth - 1, titleY + titleHeight, true);
 
   const int controlSize = std::max(12, std::min(16, titleHeight - 5));
@@ -222,7 +223,7 @@ void drawWindowTitleBarInternal(const GfxRenderer& renderer, const Rect rect, co
     const int textHeight = renderer.getLineHeight(fontId);
     const auto oldClip = renderer.getClipRect();
     renderer.setClipRect(textLeft, titleY, maxTextWidth, titleHeight);
-    renderer.drawText(fontId, textLeft, titleY + (titleHeight - textHeight) / 2, title, !active);
+    renderer.drawText(fontId, textLeft, titleY + (titleHeight - textHeight) / 2, title, ink.textBlack);
     renderer.setClipRect(oldClip[0], oldClip[1], oldClip[2], oldClip[3]);
   }
 }
@@ -355,16 +356,15 @@ void drawRecentBookRow(const GfxRenderer& renderer, const Rect body, const int r
 void drawProgramMenuRow(const GfxRenderer& renderer, const Rect body, const int rowHeight, const int pageStart,
                         const int index, const bool selected, const std::string& label, const UIIcon icon,
                         const Rect cursor) {
-  if (rowHeight <= 0 || index < pageStart) return;
-  const int visible = index - pageStart;
-  const int y = body.y + visible * rowHeight;
-  const int height = std::min(rowHeight, body.y + body.height - y);
+  const auto row = windows31_home::menuRowRect({body.x, body.y, body.width, body.height}, rowHeight, pageStart, index);
+  const int y = row.y;
+  const int height = row.height;
   if (height <= 0) return;
 
-  const int rowInset = std::max(4, body.width / 40);
-  const int rowX = body.x + rowInset;
-  const int rowWidth = std::max(0, body.width - rowInset * 2);
-  renderer.fillRect(rowX, y + 1, rowWidth, std::max(1, height - 2), selected);
+  const auto selection = windows31_home::menuSelectionRect({body.x, body.y, body.width, body.height}, row);
+  const int rowX = selection.x;
+  const int rowWidth = selection.width;
+  renderer.fillRect(selection.x, selection.y, selection.width, selection.height, selected);
   const int iconSize = std::min(homeIconSize(renderer), std::max(1, height - 4));
   const int iconX = rowX + 7;
   const int iconY = y + std::max(0, (height - iconSize) / 2);
@@ -396,7 +396,7 @@ void drawProgramMenuRow(const GfxRenderer& renderer, const Rect body, const int 
 }  // namespace
 
 int Windows31Theme::windowTitleBarHeight(const GfxRenderer& renderer) {
-  return std::max(22, renderer.getLineHeight(uiScaleSpec().titleFontId) + 8);
+  return windows31_home::titleBarHeightForLine(renderer.getLineHeight(uiScaleSpec().titleFontId));
 }
 
 bool Windows31Theme::isActive() { return UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31); }
@@ -439,8 +439,9 @@ Rect Windows31Theme::screenWindowRect(const GfxRenderer& renderer, const int top
 }
 
 Rect Windows31Theme::windowBodyRect(const Rect windowRect, const int titleBarHeight) {
-  return Rect{windowRect.x + 3, windowRect.y + titleBarHeight + 4, std::max(0, windowRect.width - 6),
-              std::max(0, windowRect.height - titleBarHeight - 7)};
+  const auto body =
+      windows31_home::windowBodyRect({windowRect.x, windowRect.y, windowRect.width, windowRect.height}, titleBarHeight);
+  return Rect{body.x, body.y, body.width, body.height};
 }
 
 void Windows31Theme::drawScrollArrows(const GfxRenderer& renderer, const Rect scrollArea) {
@@ -525,11 +526,10 @@ void Windows31Theme::drawHomeRecentBooks(GfxRenderer& renderer, const Rect rect,
                                          const std::vector<RecentBook>& recentBooks, const int selectorIndex,
                                          const int* progress, const size_t progressCount) const {
   const auto fonts = uiScaleSpec();
-  const int titleBarHeight = std::max(22, renderer.getLineHeight(fonts.titleFontId) + 8);
+  const int titleBarHeight = windowTitleBarHeight(renderer);
   drawWindowFrameInternal(renderer, rect, titleBarHeight, tr(STR_WIN31_RECENT_DOCUMENTS),
-                          selectorIndex >= 0 && static_cast<size_t>(selectorIndex) < recentBooks.size());
-  const Rect body{rect.x + 3, rect.y + titleBarHeight + 4, std::max(0, rect.width - 6),
-                  std::max(0, rect.height - titleBarHeight - 7)};
+                          windows31_home::isRecentSelection(selectorIndex, static_cast<int>(recentBooks.size())));
+  const Rect body = windowBodyRect(rect, titleBarHeight);
   if (body.width <= 0 || body.height <= 0) return;
 
   const auto previousClip = renderer.getClipRect();
@@ -567,10 +567,10 @@ bool Windows31Theme::redrawHomeSelection(GfxRenderer& renderer, const windows31_
   const int recentCount = static_cast<int>(recentBooks.size());
   const int previousMenuIndex = previousSelectorIndex - recentCount;
   const int selectedMenuIndex = selectedSelectorIndex - recentCount;
-  const bool previousRecent = previousSelectorIndex >= 0 && previousSelectorIndex < recentCount;
-  const bool selectedRecent = selectedSelectorIndex >= 0 && selectedSelectorIndex < recentCount;
-  const bool previousMenu = previousMenuIndex >= 0 && previousMenuIndex < menuItemCount;
-  const bool selectedMenu = selectedMenuIndex >= 0 && selectedMenuIndex < menuItemCount;
+  const bool previousRecent = windows31_home::isRecentSelection(previousSelectorIndex, recentCount);
+  const bool selectedRecent = windows31_home::isRecentSelection(selectedSelectorIndex, recentCount);
+  const bool previousMenu = windows31_home::isMenuSelection(previousMenuIndex, menuItemCount);
+  const bool selectedMenu = windows31_home::isMenuSelection(selectedMenuIndex, menuItemCount);
   if (!windows31_home::canRedrawSelectionInPlace(previousSelectorIndex, selectedSelectorIndex, recentCount,
                                                  menuItemCount, layout.menuPageItems)) {
     return false;
@@ -614,9 +614,9 @@ bool Windows31Theme::redrawHomeSelection(GfxRenderer& renderer, const windows31_
                       Rect{layout.cursor.x, layout.cursor.y, layout.cursor.width, layout.cursor.height});
   }
 
-  if (previousRecent != selectedRecent || previousMenu != selectedMenu) {
-    renderer.setClipRect(previousClip[0], previousClip[1], previousClip[2], previousClip[3]);
-  }
+  const bool focusChanged =
+      windows31_home::windowFocusChanged(previousRecent, selectedRecent, previousMenu, selectedMenu);
+  windows31_home::restoreParentClipBeforeTitleBars(renderer, previousClip, focusChanged);
   if (previousRecent != selectedRecent) {
     const Rect rect{layout.recentWindow.x, layout.recentWindow.y, layout.recentWindow.width,
                     layout.recentWindow.height};
@@ -635,7 +635,7 @@ void Windows31Theme::drawButtonMenu(GfxRenderer& renderer, const Rect rect, cons
                                     const int selectedIndex, const std::function<std::string(int index)>& buttonLabel,
                                     const std::function<UIIcon(int index)>& rowIcon) const {
   const windows31_home::Layout layout = homeLayout(renderer, buttonCount);
-  const bool active = selectedIndex >= 0;
+  const bool active = windows31_home::isMenuSelection(selectedIndex, buttonCount);
   drawWindowFrameInternal(renderer, rect, layout.titleBarHeight, tr(STR_WIN31_PROGRAM_MANAGER), active);
   const Rect body{layout.programBody.x, layout.programBody.y, layout.programBody.width, layout.programBody.height};
   if (body.width <= 0 || body.height <= 0 || layout.menuPageItems <= 0 || layout.menuRowHeight <= 0) return;

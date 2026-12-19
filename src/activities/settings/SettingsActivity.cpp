@@ -47,6 +47,7 @@
 #include "components/UiAppHelpers.h"
 #include "components/UiAppHost.h"
 #include "components/themes/minimal/MinimalBackgroundCache.h"
+#include "components/themes/windows31/Windows31ScreenLayout.h"
 #include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
@@ -64,12 +65,6 @@ Rect windows31SettingsFrame(const GfxRenderer& renderer) {
 Rect windows31SettingsBody(const GfxRenderer& renderer) {
   const Rect frame = windows31SettingsFrame(renderer);
   return Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
-}
-
-void setWindowBodyMargin(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const Rect body) {
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
-      static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
 }
 
 // Shared-list filtering for this board; false drops the row from the device UI
@@ -859,7 +854,9 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const bool windows31 = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
   if (windows31) {
-    setWindowBodyMargin(screen, renderer, windows31SettingsBody(renderer));
+    const auto insets = windows31_ui::bodyInsets(windows31SettingsBody(renderer), renderer.getScreenWidth(),
+                                                 renderer.getScreenHeight());
+    screen.setContentMarginFromScreen(fui::Insets{insets.top, insets.right, insets.bottom, insets.left});
   } else {
     // Content below the GUI.drawHeader band, above the button hints.
     screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,

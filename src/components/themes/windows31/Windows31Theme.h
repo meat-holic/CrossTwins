@@ -16,7 +16,7 @@ constexpr ThemeMetrics values = [] {
   ThemeMetrics metrics = BaseMetrics::values;
   metrics.homeCoverHeight = 0;
   metrics.homeCoverTileHeight = 0;
-  metrics.homeRecentBooksCount = 2;
+  metrics.homeRecentBooksCount = windows31_home::RECENT_BOOKS_LIMIT;
   metrics.homeContinueReadingInMenu = false;
   return metrics;
 }();
@@ -24,7 +24,7 @@ constexpr ThemeMetrics values = [] {
 
 class Windows31Theme final : public BaseTheme {
  public:
-  static constexpr int RECENT_BOOKS_LIMIT = 2;
+  static constexpr int RECENT_BOOKS_LIMIT = windows31_home::RECENT_BOOKS_LIMIT;
   static constexpr int HOME_HEADER_BOTTOM = 52;
 
   static windows31_home::Layout homeLayout(const GfxRenderer& renderer, int menuItemCount);

@@ -583,7 +583,7 @@ void HomeActivity::loop() {
   }
 
   const int menuTop = dosTheme         ? dosLayout.menuRowsTop
-                      : windows31Theme ? windows31Layout.menuRowsTop
+                      : windows31Theme ? windows31Layout.programBody.y
                       : minimalTheme ? minimalLayout.menu.y
                                      : metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset;
   int menuRow = -1;
