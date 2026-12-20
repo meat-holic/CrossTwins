@@ -181,7 +181,7 @@ CrossTwins에서는 SD 카드에 저장된 CPFont 형식의 글꼴을 본문 및
 
 | 글꼴 | 설명 | 라이선스 |링크|
 |---|---|---|---|
-| 리디바탕 (RIDIBatang) | 전자책 독서에 적합한 본문용 글꼴 | SIL OFL 1.1 | [RIDIBatang_CJK_Synthetic_Bold_cpfont_v4.zip](https://github.com/user-attachments/files/36603897/RIDIBatang_CJK_Synthetic_Bold_cpfont_v4.zip) |
+| 리디바탕 (RIDIBatang) | 전자책 독서에 적합한 본문용 글꼴, 포커스 리딩 지원 | SIL OFL 1.1 | [RIDIBatang_CJK_Synthetic_Bold_cpfont_v4.zip](https://github.com/user-attachments/files/36603897/RIDIBatang_CJK_Synthetic_Bold_cpfont_v4.zip) |
 | 삼국지3글꼴 (Sam3KRFont) | 갈래목 등 레트로 테마와 어울리는 도트 스타일 UI 글꼴 | MIT |[Sam3KRFont-CPFont.zip](https://github.com/user-attachments/files/36603918/Sam3KRFont-CPFont.zip)|
 
 
