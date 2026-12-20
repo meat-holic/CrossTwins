@@ -121,7 +121,8 @@ CrossTwins는 전자잉크 디스플레이의 특성과 물리 버튼 조작 환
 최근 읽은 도서의 독서 진행도를 확인할 수 있습니다.
 
 ### 갈래목 (Gallaemok DOS)
-<img width="528" height="792" alt="x3-screen" src="https://github.com/user-attachments/assets/565823f6-6c20-4395-8bc1-308d4329b0cf" />
+<img width="480" height="800" alt="x4-screen8" src="https://github.com/user-attachments/assets/3c26e18c-619b-4178-99ca-826258c675cf" />
+
 
 DOS 환경을 모티브로 제작한 텍스트 중심 테마입니다.
 
@@ -173,6 +174,27 @@ Windows 3.1의 프로그램 관리자와 고전적인 데스크톱 환경을 모
 - 지원 기기의 기울기 기반 페이지 넘김
 - 지원 기기의 터치 조작
 - 화면 캡처
+
+### 추가 글꼴
+
+CrossTwins에서는 SD 카드에 저장된 CPFont 형식의 글꼴을 본문 및 시스템 UI 글꼴로 사용할 수 있습니다. 기존 릴리스에서 별도로 배포한 글꼴도 선택적으로 설치할 수 있습니다.
+
+| 글꼴 | 설명 | 라이선스 |링크|
+|---|---|---|---|
+| 리디바탕 (RIDIBatang) | 전자책 독서에 적합한 본문용 글꼴 | SIL OFL 1.1 | [RIDIBatang_CJK_Synthetic_Bold_cpfont_v4.zip](https://github.com/user-attachments/files/36603897/RIDIBatang_CJK_Synthetic_Bold_cpfont_v4.zip) |
+| 삼국지3글꼴 (Sam3KRFont) | 갈래목 등 레트로 테마와 어울리는 도트 스타일 UI 글꼴 | MIT |[Sam3KRFont-CPFont.zip](https://github.com/user-attachments/files/36603918/Sam3KRFont-CPFont.zip)|
+
+
+#### 설치 방법
+
+1. 릴리스에 첨부된 글꼴 패키지를 다운로드합니다.
+2. 압축을 해제하고 SD 카드의 `/.fonts/` 경로에 설치합니다.
+3. 설정에서 본문 글꼴 또는 시스템 UI 글꼴을 선택합니다.
+
+본문 글꼴과 시스템 UI 글꼴은 독립적으로 설정할 수 있습니다.
+
+각 글꼴의 저작권은 원본 제작자에게 있으며, 배포 패키지에 포함된 라이선스를 따릅니다.
+
 
 ## 펌웨어 설치 및 업데이트
 
