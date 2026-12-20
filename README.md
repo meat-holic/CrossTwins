@@ -175,7 +175,7 @@ Windows 3.1의 프로그램 관리자와 고전적인 데스크톱 환경을 모
 - 지원 기기의 터치 조작
 - 화면 캡처
 
-### 추가 글꼴
+## 추가 글꼴
 
 CrossTwins에서는 SD 카드에 저장된 CPFont 형식의 글꼴을 본문 및 시스템 UI 글꼴로 사용할 수 있습니다. 기존 릴리스에서 별도로 배포한 글꼴도 선택적으로 설치할 수 있습니다.
 
@@ -185,7 +185,7 @@ CrossTwins에서는 SD 카드에 저장된 CPFont 형식의 글꼴을 본문 및
 | 삼국지3글꼴 (Sam3KRFont) | 갈래목 등 레트로 테마와 어울리는 도트 스타일 UI 글꼴 | MIT |[Sam3KRFont-CPFont.zip](https://github.com/user-attachments/files/36603918/Sam3KRFont-CPFont.zip)|
 
 
-#### 설치 방법
+### 설치 방법
 
 1. 릴리스에 첨부된 글꼴 패키지를 다운로드합니다.
 2. 압축을 해제하고 SD 카드의 `/.fonts/` 경로에 설치합니다.
