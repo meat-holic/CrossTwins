@@ -234,6 +234,7 @@ CrossTwins는 다음 원칙을 바탕으로 개발합니다.
 - 기존 독서 기능 및 사용자 데이터의 안정성
 - CrossPoint Reader 업스트림과의 지속적인 호환성 유지
 - 불필요한 코드 변경을 최소화하는 개발 방식
+- UI/UX 개선
 
 CrossTwins는 CrossPoint Reader를 대체하는 별도의 플랫폼이 아니라, 한국어 독서 환경에 중점을 둔 파생 프로젝트입니다.
 
