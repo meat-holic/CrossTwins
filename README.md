@@ -80,8 +80,19 @@ CrossPoint Reader의 EPUB 렌더링 엔진과 독서 기능을 기반으로 합�
 
 독서 중 시선 이동과 읽고 있는 위치를 쉽게 파악할 수 있도록 보조 기능을 제공합니다.
 
-- **포커스 리딩 (Focus Reading):** 한국어 어절 구조에 맞춰 어절 앞부분을 굵게 강조하여 시선 이동과 본문 인식을 보조합니다. 6단계의 강조 강도를 제공하며 EPUB과 TXT를 지원합니다.
+<img width="528" height="792" alt="x3-screen5" src="https://github.com/user-attachments/assets/c9bad605-5ab2-4d4f-9600-446dd6d939d4" />
+
+
+- **포커스 리딩 (Focus Reading):** 한국어 어절 구조에 맞춰 어절 앞부분을 굵게 강조하여 시선 이동과 본문 인식을 보조합니다. 6단계의 강조 강도를 제공하며 EPUB과 TXT를 지원합니다. 
+
+<img width="528" height="792" alt="x3-screen6" src="https://github.com/user-attachments/assets/db39f276-74bd-4d05-bfe7-25c974761fe8" />
+
+
 - **독서 가이드라인:** 본문에 가이드선을 표시합니다. 얇은·굵은 실선, 점선·파선 및 표시 위치를 선택할 수 있습니다.
+
+<img width="528" height="792" alt="x3-screen7" src="https://github.com/user-attachments/assets/267efb84-acbc-4790-8375-8f11256f3008" />
+
+  
 - **줄 짚어 읽기:** 현재 읽고 있는 줄을 표시하고 물리 버튼을 이용해 읽기 위치를 이동할 수 있습니다.
 - **Assist 설정:** 독서 보조 기능을 별도의 설정 영역에서 관리할 수 있습니다.
 
