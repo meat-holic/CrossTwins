@@ -10,7 +10,7 @@ CrossPoint Reader의 기본 기능과 설계 방향을 존중하면서 한국어
 
 **CrossTwins 2.1.0 Stable**
 
-CrossPoint Reader 2.1.0 Stable을 기반으로 합니다.
+이 소스는 공식 CrossTwins 2.1.0을 기반으로 CrossPoint develop `a7821a29`를 통합한 **2.1.0-rev.1 후보**입니다. 공개 펌웨어는 위 정식 릴리스에서 받을 수 있습니다.
 
 최신 펌웨어와 상세 변경사항은 GitHub Releases에서 확인하실 수 있습니다.
 

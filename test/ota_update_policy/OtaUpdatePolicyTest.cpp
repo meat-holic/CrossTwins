@@ -16,6 +16,9 @@ TEST(ReleaseVersion, OrdersRcRevisionsBeforeTheFinalRelease) {
 
 TEST(ReleaseVersion, OrdersStableRevisionsAfterTheBaseAndRcVersions) {
   EXPECT_TRUE(release_version::isNewer("2.0.0-rev.1", "2.0.0"));
+  EXPECT_TRUE(release_version::isNewer("v2.1.0-rev.1", "2.1.0"));
+  EXPECT_FALSE(release_version::isNewer("v2.1.0", "2.1.0-rev.1"));
+  EXPECT_FALSE(release_version::isNewer("v2.1.0-rev.1", "2.1.0-rev.1"));
   EXPECT_TRUE(release_version::isNewer("2.0.0-rev.2", "2.0.0-rev.1"));
   EXPECT_TRUE(release_version::isNewer("2.0.0-rev.1", "2.0.0-rc2.rev.99"));
   EXPECT_TRUE(release_version::isNewer("2.0.1-rc1", "2.0.0-rev.2"));

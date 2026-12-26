@@ -32,6 +32,9 @@ class ReleaseAssetPolicyTests(unittest.TestCase):
                 self.assertEqual(release_assets.asset_name(f"v{version}", "x3-x4"), expected[0])
         self.assertEqual(release_assets.normalize_tag("v2.0.0-rc3"), "2.0.0-rc3")
         self.assertEqual(release_assets.normalize_tag("v2.0.0-rev.1"), "2.0.0-rev.1")
+        self.assertEqual(
+            release_assets.validate_release_tag("v2.1.0-rev.1", "2.1.0-rev.1", False), "2.1.0-rev.1"
+        )
 
     def test_release_tag_validation_matches_stable_and_rc_metadata(self) -> None:
         self.assertEqual(release_assets.validate_release_tag("v2.0.0", "2.0.0", False), "2.0.0")
@@ -138,9 +141,9 @@ class ReleaseAssetPolicyTests(unittest.TestCase):
             config = platformio.split(f"[env:{environment}]\n", 1)[1].split("\n[", 1)[0]
             self.assertIn("${sysenv.CROSSPOINT_RELEASE_VERSION}", config)
         configured_version = next(line for line in platformio.splitlines() if line.startswith("version = ")).split("=", 1)[1].strip()
-        self.assertEqual(configured_version, "2.1.0")
+        self.assertEqual(configured_version, "2.1.0-rev.1")
         self.assertEqual(
-            release_assets.validate_release_tag("v2.1.0", configured_version, False), configured_version
+            release_assets.validate_release_tag("v2.1.0-rev.1", configured_version, False), configured_version
         )
         header = (ROOT / "src" / "network" / "ReleaseAssetPolicy.h").read_text(encoding="utf-8")
         self.assertIn(f'PREFIX = "{policy["prefix"]}"', header)
