@@ -15,6 +15,7 @@
 #include "Page.h"
 #include "SectionCacheFormat.h"
 #include "hyphenation/Hyphenator.h"
+#include "parsers/AnchorTextOffset.h"
 #include "parsers/ChapterHtmlSlimParser.h"
 
 namespace {
@@ -95,6 +96,7 @@ namespace {
 // v78 (CrossTwins): Add Focus Reading intensity to the section header.
 // v79 (CrossTwins): Preserve semantic heading metadata in TextBlock flags.
 // v80 (CrossTwins): Add widow/orphan pagination policy to the Section header.
+// Keep v82 pagination and AE shaping. Broader heading tags and table insets affect overlays only.
 using section_cache_format::HEADER_SIZE;
 using section_cache_format::SECTION_FILE_INCOMPLETE_VERSION;
 using section_cache_format::SECTION_FILE_PARTIAL_VERSION;
@@ -514,9 +516,15 @@ bool Section::buildSomeMore(const int maxPages, bool (*yieldNow)()) {
   }
 }
 
-bool Section::hasHtmlCache() const {
-  const std::string htmlPath = epub->getCachePath() + "/html/" + std::to_string(spineIndex) + ".html";
-  return Storage.exists(htmlPath.c_str());
+std::string Section::htmlCachePath() const {
+  return epub->getCachePath() + "/html/" + std::to_string(spineIndex) + ".html";
+}
+
+bool Section::hasHtmlCache() const { return Storage.exists(htmlCachePath().c_str()); }
+
+std::optional<uint16_t> Section::findUnindexedAnchor(const std::string& anchor) const {
+  const auto offset = findAnchorTextOffset(htmlCachePath(), anchor);
+  return offset ? getPageForVisibleTextOffset(*offset) : std::nullopt;
 }
 
 std::optional<uint16_t> Section::findAnchorDuringBuild(const std::string& anchor) const {

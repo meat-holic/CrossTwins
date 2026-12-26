@@ -14,6 +14,7 @@
 #include "Epub/FootnoteEntry.h"
 #include "Epub/ParsedText.h"
 #include "Epub/ReaderRenderSpec.h"
+#include "Epub/VisibleTextUtils.h"
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
@@ -36,8 +37,7 @@ class ChapterHtmlSlimParser {
   int skipUntilDepth = INT_MAX;
   int boldUntilDepth = INT_MAX;
   int italicUntilDepth = INT_MAX;
-  // Depth of the open h1-h6, INT_MAX outside one. Blocks started inside it are not
-  // hyphenated: a title split across lines mid-word reads badly.
+  // Headings are not hyphenated: a title split across lines mid-word reads badly.
   int headingDepth = INT_MAX;
   bool blockHyphenationEnabled() const { return hyphenationEnabled && headingDepth == INT_MAX; }
   // buffer for building up words from characters, will auto break if longer than this
@@ -232,10 +232,9 @@ class ChapterHtmlSlimParser {
   uint32_t partWordVisibleOffset = 0;
   uint32_t currentPageVisibleOffset = 0;
   bool currentPageVisibleOffsetSet = false;
-  bool insideBody = false;
   bool htmlEnded_ = false;
   bool syntheticCharacterData = false;
-  uint16_t nonVisibleTextDepth = 0;
+  VisibleTextUtils::Scope visibleTextScope;
 
   // Footnote link tracking
   bool insideFootnoteLink = false;

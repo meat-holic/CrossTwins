@@ -20,6 +20,7 @@
 #include "SettingsList.h"
 #include "fontIds.h"
 #include "util/MinimalHomeSettingsJson.h"
+#include "util/ParagraphIndentJson.h"
 #include "util/PluginLocations.h"
 #include "util/ReaderLineSpacingJson.h"
 #include "util/UiFontSettingsJson.h"
@@ -28,6 +29,7 @@ static_assert(minimal_home_settings::kAlignmentCount == CrossPointSettings::MINI
 static_assert(minimal_home_settings::kDefaultAlignment == CrossPointSettings::MINIMAL_MENU_ALIGN_LEFT);
 
 namespace {
+constexpr const char* legacyTouchKeys[] = {"pageTurnGesture", "previousPageGesture", "tapForReaderMenu"};
 
 // Stack buffer for "<key>_obf" key construction — avoids a std::string
 // allocation per obfuscated setting on every save and load.
@@ -84,12 +86,13 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
 
   auto visit = [&](const SettingInfo& info) {
     if (!info.key) return;
-    if (info.valuePtr == &CrossPointSettings::lineSpacing) return;
+    if (info.valuePtr == &CrossPointSettings::lineSpacing || info.valuePtr == &CrossPointSettings::paragraphIndentation)
+      return;
     // Dynamic entries (KOReader etc.) are stored in their own files — skip.
     if (!info.valuePtr && !info.stringOffset) return;
 
     if (info.stringOffset) {
-      const char* strPtr = (const char*)&s + info.stringOffset;
+      const char* strPtr = reinterpret_cast<const char*>(&s) + info.stringOffset;
       if (info.obfuscated) {
         char obfKey[OBF_KEY_BUF];
         snprintf(obfKey, sizeof(obfKey), "%s_obf", info.key);
@@ -104,10 +107,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   forEachBaseSetting(visit);
   reader_line_spacing::writeJson(doc, s.lineSpacing);
 
-  // Keep old firmware readable: its 0 still means no forced indent and cannot
-  // represent the new distinction between Off and numeric zero.
-  const uint8_t legacyIndent = s.getParagraphIndentSpaces();
-  doc["paragraphIndentSpaces"] = legacyIndent == PARAGRAPH_INDENT_OFF ? 0 : legacyIndent;
+  paragraph_indent::writeJson(doc, s.paragraphIndentation);
 
   // Front button remap — managed by RemapFrontButtons sub-activity, not in SettingsList.
   doc["frontButtonBack"] = frontButtonBack;
@@ -122,6 +122,11 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   if (sdFontFamilyName[0] != '\0') {
     doc["sdFontFamilyName"] = sdFontFamilyName;
   }
+#if CROSSPOINT_DESSEN_APPS
+  if (customHomeApp[0] != '\0') {
+    doc["customHomeApp"] = customHomeApp;
+  }
+#endif
   if (uiFontFamilyName[0] || !legacyUiFontPath[0]) {
     doc["uiFontFamilyName"] = uiFontFamilyName;
   } else {
@@ -151,6 +156,16 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   }
 
   doc["slideshowIntervalSeconds"] = slideshowIntervalSeconds;
+  for (size_t i = 0; i < std::size(legacyTouchKeys); ++i) {
+    if (legacyTouchChoices[i] != UINT8_MAX) doc[legacyTouchKeys[i]] = legacyTouchChoices[i];
+  }
+#if FREEINK_CAP_TOUCH
+  // Not in SettingsList: edited by TapZonesSettingsActivity. Omitted while default.
+  if (!tap_zones::isDefault(tapZones.data())) {
+    JsonArray zones = doc["tapZones"].to<JsonArray>();
+    for (const uint8_t cell : tapZones) zones.add(cell);
+  }
+#endif
 
   bleturner::writeJson(ble, doc);
 }
@@ -163,14 +178,15 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
 
   auto visit = [&](const SettingInfo& info) {
     if (!info.key) return;
-    if (info.valuePtr == &CrossPointSettings::lineSpacing) return;
+    if (info.valuePtr == &CrossPointSettings::lineSpacing || info.valuePtr == &CrossPointSettings::paragraphIndentation)
+      return;
     // Dynamic entries (KOReader etc.) are stored in their own files — skip.
     if (!info.valuePtr && !info.stringOffset) return;
 
     if (info.stringOffset) {
       // destPtr starts out holding the struct-initializer default; it stays that
       // way unless the document actually carries a value for this key.
-      char* destPtr = (char*)&s + info.stringOffset;
+      char* destPtr = reinterpret_cast<char*>(&s) + info.stringOffset;
       if (info.stringMaxLen == 0) {
         LOG_ERR("CPS", "Misconfigured SettingInfo: stringMaxLen is 0 for key '%s'", info.key);
         destPtr[0] = '\0';
@@ -244,30 +260,66 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     needsResave = true;
   }
 
-  const auto indentSpaces = doc["paragraphIndentSpaces"];
-  const bool hasSavedWidth = indentSpaces.is<int>();
-  const int savedWidth = hasSavedWidth ? indentSpaces.as<int>() : 0;
-  const auto indentOption = doc["paragraphIndentation"];
-  const bool hasSavedOption = indentOption.is<int>() && indentOption.as<int>() >= 0 &&
-                              indentOption.as<int>() < PARAGRAPH_INDENT_OPTION_COUNT;
-  if (!hasSavedOption) {
-    paragraphIndentation = migrateParagraphIndentOption(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
-    needsResave = true;
-  }
+  needsResave |= paragraph_indent::readJson(doc, paragraphIndentation, extraParagraphSpacing != 0);
 
-  // Older files stored one combined touch mode under "touchReaderControls":
-  // 0=off, 1=tap, 2=swipe, 3=inverted tap. Split it into the master toggle
-  // plus the per-direction gesture pair (the generic loop above already folded
-  // out-of-range toggle values back to the On default).
-  if (doc["pageTurnGesture"].isNull() && doc["previousPageGesture"].isNull() &&
-      doc["touchReaderControls"].is<uint8_t>()) {
-    const uint8_t mode = doc["touchReaderControls"].as<uint8_t>();
-    if (mode >= 1 && mode <= 3) {
-      touchReaderControls = TOUCH_READER_ON;
-      pageTurnGesture = mode == 1 ? TAP_ONLY : mode == 2 ? SWIPE_ONLY : INVERTED_TAP;
-      previousPageGesture = pageTurnGesture;
+  // Saves before the tap-zone grid kept page turns in "pageTurnGesture" /
+  // "previousPageGesture": 0 tap + swipe, 1 tap, 2 swipe, 3 inverted tap, 4
+  // off. Even older files stored one combined touch mode under
+  // "touchReaderControls": 0=off, 1=tap, 2=swipe, 3=inverted tap (the generic
+  // loop above already folded out-of-range toggle values back to On).
+  // Swipes carry over as toggles and taps become a tap-zone grid.
+  for (size_t i = 0; i < std::size(legacyTouchKeys); ++i) {
+    const auto choice = doc[legacyTouchKeys[i]];
+    const uint8_t maxChoice = i < 2 ? 4 : 2;
+    legacyTouchChoices[i] =
+        choice.is<uint8_t>() && choice.as<uint8_t>() <= maxChoice ? choice.as<uint8_t>() : UINT8_MAX;
+  }
+  [[maybe_unused]] bool migratedTapGrid = false;
+  [[maybe_unused]] tap_zones::Grid legacyTapGrid = tap_zones::DEFAULTS;
+  if (doc["nextPageSwipe"].isNull() && doc["prevPageSwipe"].isNull()) {
+    constexpr uint8_t LEGACY_TAP_AND_SWIPE = 0;
+    constexpr uint8_t LEGACY_TAP_ONLY = 1;
+    constexpr uint8_t LEGACY_SWIPE_ONLY = 2;
+    constexpr uint8_t LEGACY_INVERTED_TAP = 3;
+    uint8_t nextGesture = LEGACY_SWIPE_ONLY;
+    uint8_t prevGesture = LEGACY_SWIPE_ONLY;
+    bool found = false;
+    const auto readGesture = [&](const char* key, uint8_t& gesture) {
+      if (!doc[key].is<uint8_t>()) return;
+      gesture = doc[key].as<uint8_t>();
+      found = true;
+    };
+    readGesture("pageTurnGesture", nextGesture);
+    readGesture("previousPageGesture", prevGesture);
+    if (!found && doc["touchReaderControls"].is<uint8_t>()) {
+      const uint8_t mode = doc["touchReaderControls"].as<uint8_t>();
+      if (mode >= 1 && mode <= 3) {
+        touchReaderControls = TOUCH_READER_ON;
+        nextGesture = prevGesture = mode == 2 ? LEGACY_SWIPE_ONLY : mode == 3 ? LEGACY_INVERTED_TAP : LEGACY_TAP_ONLY;
+        found = true;
+      }
+    }
+    if (found || legacyTouchChoices[2] != UINT8_MAX) {
+      const auto takesTaps = [](const uint8_t gesture) {
+        return gesture == LEGACY_TAP_AND_SWIPE || gesture == LEGACY_TAP_ONLY || gesture == LEGACY_INVERTED_TAP;
+      };
+      const auto takesSwipes = [](const uint8_t gesture) {
+        return gesture == LEGACY_TAP_AND_SWIPE || gesture == LEGACY_SWIPE_ONLY;
+      };
+      nextPageSwipe = takesSwipes(nextGesture);
+      prevPageSwipe = takesSwipes(prevGesture);
+      tap_zones::fromLegacyTaps(legacyTapGrid.data(), takesTaps(nextGesture), takesTaps(prevGesture),
+                                nextGesture == LEGACY_INVERTED_TAP || prevGesture == LEGACY_INVERTED_TAP,
+                                legacyTouchChoices[2] == UINT8_MAX || legacyTouchChoices[2] == 1);
+      migratedTapGrid = true;
       needsResave = true;
     }
+  }
+  // "tapForReaderMenu" was 0 off, 1 center tap, 2 bottom-edge swipe up. The
+  // grid keeps the old center tap action and moves the menu shortcut when necessary.
+  if (doc["menuSwipeUp"].isNull() && doc["tapForReaderMenu"].is<uint8_t>()) {
+    menuSwipeUp = doc["tapForReaderMenu"].as<uint8_t>() == 2;
+    needsResave = true;
   }
 
   if (doc["sleepTimeoutMinutes"].isNull() && !doc["sleepTimeout"].isNull()) {
@@ -323,6 +375,11 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   const char* sfn = doc["sdFontFamilyName"] | "";
   strncpy(sdFontFamilyName, sfn, sizeof(sdFontFamilyName) - 1);
   sdFontFamilyName[sizeof(sdFontFamilyName) - 1] = '\0';
+#if CROSSPOINT_DESSEN_APPS
+  const char* cha = doc["customHomeApp"] | "";
+  strncpy(customHomeApp, cha, sizeof(customHomeApp) - 1);
+  customHomeApp[sizeof(customHomeApp) - 1] = '\0';
+#endif
   const char* savedUiFont = doc["uiFontFamilyName"] | "";
   copyToField(uiFontFamilyName, strlen(savedUiFont) < sizeof(uiFontFamilyName) ? savedUiFont : "",
               sizeof(uiFontFamilyName));
@@ -360,6 +417,27 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     slideshowIntervalSeconds = static_cast<uint16_t>(std::clamp(saved, static_cast<int>(MIN_SLIDESHOW_INTERVAL_SECONDS),
                                                                 static_cast<int>(MAX_SLIDESHOW_INTERVAL_SECONDS)));
   }
+#if FREEINK_CAP_TOUCH
+  tap_zones::reset(tapZones.data());
+  bool savedTapGrid = false;
+  if (doc["tapZones"].is<JsonArrayConst>()) {
+    const JsonArrayConst zones = doc["tapZones"].as<JsonArrayConst>();
+    uint8_t loaded[tap_zones::CELL_COUNT];
+    bool ok = zones.size() == tap_zones::CELL_COUNT;
+    for (int i = 0; ok && i < tap_zones::CELL_COUNT; i++) {
+      const JsonVariantConst cell = zones[i];
+      ok = cell.is<uint8_t>();
+      if (ok) loaded[i] = cell.as<uint8_t>();
+    }
+    if (ok && tap_zones::isValid(loaded)) {
+      std::copy(loaded, loaded + tap_zones::CELL_COUNT, tapZones.begin());
+      savedTapGrid = true;
+    } else {
+      needsResave = true;
+    }
+  }
+  if (migratedTapGrid && !savedTapGrid) tapZones = legacyTapGrid;
+#endif
 
   if (!bleturner::readJson(ble, doc)) {
     needsResave = true;

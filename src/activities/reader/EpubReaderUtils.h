@@ -1,9 +1,13 @@
 #pragma once
 
+#include <CrossPointSettings.h>
 #include <Epub.h>
+#include <Epub/Page.h>
 #include <Epub/PageLink.h>
+#include <GfxRenderer.h>
 #include <Logging.h>
 
+#include <algorithm>
 #include <optional>
 #include <vector>
 
@@ -41,6 +45,35 @@ inline bool saveProgress(const Epub& epub, int spineIndex, int pageNumber, int p
   return true;
 }
 
+inline void renderClipPage(GfxRenderer& renderer, const Page& page, const int fontId, const int x, const int y,
+                           const int bodyLeft, const int bodyTop, const int bodyWidth, const int bodyHeight) {
+  if (!SETTINGS.readingGuidelinesEnabled) {
+    page.render(renderer, fontId, x, y);
+    return;
+  }
+  PageRenderAssistance assistance;
+  assistance.guidelinesEnabled = true;
+  assistance.guidelinePattern = SETTINGS.readingGuidelinePattern;
+  assistance.guidelinePosition = SETTINGS.readingGuidelinePosition;
+  assistance.bodyX = bodyLeft;
+  assistance.bodyY = bodyTop;
+  assistance.bodyWidth = bodyWidth;
+  assistance.bodyHeight = bodyHeight;
+  page.renderWithAssistance(renderer, fontId, x, y, assistance);
+}
+
+inline void renderPage(GfxRenderer& renderer, const Page& page, const int fontId, const int x, const int y) {
+  if (!SETTINGS.readingGuidelinesEnabled) {
+    page.render(renderer, fontId, x, y);
+    return;
+  }
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  const int bodyWidth = renderer.getScreenWidth() - left - right - 2 * SETTINGS.screenMargin;
+  const int bodyHeight = renderer.getScreenHeight() - bottom - y;
+  renderClipPage(renderer, page, fontId, x, y, x, y, bodyWidth, bodyHeight);
+}
+
 inline const PageLink* linkAtPoint(const std::vector<PageLink>& links, const int x, const int y, const int marginLeft,
                                    const int marginTop) {
   // Finger slop, plus a floor on the target width: a note marker is often a single superscript
@@ -50,12 +83,10 @@ inline const PageLink* linkAtPoint(const std::vector<PageLink>& links, const int
   constexpr int MIN_TOUCH_WIDTH = 28;
   const int pageX = x - marginLeft;
   const int pageY = y - marginTop;
-  for (const auto& link : links) {
-    if (link.contains(pageX, pageY, TOUCH_SLOP, MIN_TOUCH_WIDTH)) {
-      return &link;
-    }
-  }
-  return nullptr;
+  const auto it = std::find_if(links.begin(), links.end(), [pageX, pageY](const PageLink& link) {
+    return link.contains(pageX, pageY, TOUCH_SLOP, MIN_TOUCH_WIDTH);
+  });
+  return it != links.end() ? &*it : nullptr;
 }
 
 }  // namespace EpubReaderUtils

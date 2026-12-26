@@ -726,7 +726,8 @@ void Page::prepareGuidelinePositions(const GfxRenderer& renderer, const int font
                                      const int yOffset, PageRenderAssistance& assistance,
                                      PageLineInkBounds* bounds) const {
   if (!assistance.guidelinesEnabled || !bounds || bounds != assistance.lineInkBounds ||
-      assistance.lineInkBoundsCount != lineCount()) return;
+      assistance.lineInkBoundsCount != lineCount())
+    return;
 
   assistance.guidelinePattern = std::min<uint8_t>(assistance.guidelinePattern, 5);
   size_t lineIndex = 0;
@@ -811,9 +812,22 @@ void Page::renderWithAssistance(GfxRenderer& renderer, const int fontId, const i
     }
     const int thickness = pattern == 1 ? 2 : 1;
     if (lineY < 0 || lineY + thickness > renderer.getScreenHeight() ||
-        !renderer.glyphIntersectsStrip(guidelineLeft, lineY, guidelineRight, lineY + thickness)) continue;
+        !renderer.glyphIntersectsStrip(guidelineLeft, lineY, guidelineRight, lineY + thickness))
+      continue;
     drawGuidelinePatternAvoidingDropCaps(elements, renderer, fontId, xOffset, yOffset, guidelineLeft, lineY,
                                          guidelineRight - guidelineLeft, pattern);
+  }
+}
+
+void Page::renderGuidelines(const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                            const int bodyWidth) const {
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const TextBlock& line = *static_cast<const PageLine&>(*element).getBlock();
+    const int offset = line.guidelineOffset(renderer, fontId);
+    if (offset == 0) continue;
+    const int width = bodyWidth - element->xPos - line.getBlockStyle().rightInset();
+    renderer.fillRect(xOffset + element->xPos, yOffset + element->yPos + offset, width, 1, true);
   }
 }
 

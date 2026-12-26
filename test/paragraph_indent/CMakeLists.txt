@@ -1,0 +1,4 @@
+add_executable(ParagraphIndentJsonTest ParagraphIndentJsonTest.cpp)
+target_include_directories(ParagraphIndentJsonTest PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/lib/Epub)
+target_link_libraries(ParagraphIndentJsonTest PRIVATE crosspoint_test_common GTest::gtest_main ArduinoJson)
+gtest_discover_tests(ParagraphIndentJsonTest)

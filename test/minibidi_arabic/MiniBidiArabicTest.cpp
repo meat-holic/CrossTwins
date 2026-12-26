@@ -241,6 +241,28 @@ TEST(Regression, HebrewUntouchedByShaper) {
 // Pure Latin text passes through unchanged.
 TEST(Regression, LatinPassthrough) { EXPECT_EQ(shapeVisual({'h', 'e', 'l', 'l', 'o'}), (CP{'h', 'e', 'l', 'l', 'o'})); }
 
+/* AE keeps the base glyph measured by CrossTwins v82 caches. */
+
+// Standalone AE keeps its base codepoint (isolated).
+TEST(ArabicAe, IsolatedKeepsBase) { EXPECT_EQ(shapeVisual({0x06D5}), (CP{0x06D5})); }
+
+// A dual-joining letter before AE joins into it; AE takes the fallback final form.
+TEST(ArabicAe, ConnectsAfterJoiningLetter) {
+  EXPECT_EQ(shapeVisual({0x0628, 0x06D5}), (CP{0x06D5, 0xFE91}));                  // بە
+  EXPECT_EQ(shapeVisual({0x0628, 0x06D5, 0x062A}), (CP{0xFE95, 0x06D5, 0xFE91}));  // بەت
+  EXPECT_EQ(shapeVisual({0x0645, 0x06D5, 0x0646}), (CP{0xFEE5, 0x06D5, 0xFEE3}));  // مەن
+}
+
+// A right-joining-only letter (alef) does not join forward, so AE stays isolated.
+TEST(ArabicAe, StaysIsolatedAfterNonForwardJoiner) {
+  EXPECT_EQ(shapeVisual({0x0627, 0x06D5}), (CP{0x06D5, 0xFE8D}));  // اە
+}
+
+// ZWNJ blocks the join: AE stays isolated (the ZWNJ is dropped from output).
+TEST(ArabicAe, StaysIsolatedAcrossZwnj) {
+  EXPECT_EQ(shapeVisual({0x0628, 0x200C, 0x06D5}), (CP{0x06D5, 0xFE8F}));  // ب‌ە
+}
+
 /* ── isTransparentMark ───────────────────────────────────────────────── */
 
 TEST(TransparentMark, RtlMarksAreTransparent) {

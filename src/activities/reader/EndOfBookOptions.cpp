@@ -172,7 +172,7 @@ void EndOfBookOptions::buildListScreen(UiScreen& screen) {
 
   // rowLabels/rowItems were built once in loadOnce() (see buildRowItems())
   // and reused here on every repaint.
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems;
   props.count = static_cast<uint16_t>(rowCount);
   props.selectedIndex = static_cast<int16_t>(selector.load(std::memory_order_relaxed));

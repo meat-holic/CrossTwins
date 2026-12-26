@@ -265,7 +265,7 @@ group, such as the OPDS download options, which the page shows in its OPDS
 section instead. Settings for hardware the board lacks, such as the frontlight
 on an X4, are left out of both the list and `POST /api/settings`.
 
-`value` is always an index into `options`, never the option's text. The
+For enum settings, `value` is the index into `options`. The
 `fontSize` options depend on the selected family. A `.cpfont` family installed
 at 10/12/14 pt offers those three sizes. Built-in Pretendard offers 10 pt.
 TTF/OTF/TTC families offer every whole size from 8 to 22 pt. The `fontFamily` and `dictionaryName` options
@@ -282,10 +282,12 @@ Types:
 
 The font-family setting includes SD-card font families when they are installed.
 
-`paragraphIndentation` is an enum whose options are Off, 0, 1, 2, 3, 4, and 5.
-Its `value` is the selected option index. Older settings files using
-`paragraphIndentSpaces` are migrated when loaded; the legacy field is also
-written for older firmware, where Off and numeric zero remain indistinguishable.
+`paragraphIndentation` is an enum with Book's Style at index 0 and numeric
+widths 0 through 5 at indexes 1 through 6. The legacy `paragraphIndentSpaces`
+entry reports the numeric width (0 for Book's Style) with a range of 0 through 5.
+The legacy entry has no category, so the settings page shows one control.
+Settings files retain both keys for older firmware. A legacy-only width of 0
+migrates to numeric zero.
 
 The `screenMargin` key remains a stored horizontal inset in the settings API
 for compatibility. The local and web settings interfaces label it
@@ -295,6 +297,11 @@ for compatibility. The local and web settings interfaces label it
 ### `POST /api/settings`
 
 Applies a partial settings update from a JSON object.
+
+For paragraph indentation, a valid `paragraphIndentation` index takes
+precedence. If it is absent or invalid, a valid `paragraphIndentSpaces`
+width applies as a numeric choice. The server ignores invalid values for
+both keys. Both values must be JSON integers within their supported ranges.
 
 ```bash
 curl -X POST \

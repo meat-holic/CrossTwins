@@ -642,11 +642,10 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
     screen.setContentMarginFromScreen(fui::Insets{
         static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
         static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
+    screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
   } else {
-    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                  static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+    screen.setContentMarginFromScreen(fullWidthContentMargin());
   }
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   // Full path band at the bottom: separator on top, left-truncated so the
   // deepest directory stays visible.
@@ -685,7 +684,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
     return;
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.rowProvider = &FileBrowserActivity::provideRow;
   props.rowProviderCtx = this;
   props.count = static_cast<uint16_t>(files.size());

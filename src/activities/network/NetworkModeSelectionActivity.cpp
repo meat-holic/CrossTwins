@@ -6,7 +6,6 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
-#include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "components/UiAppHost.h"
 #include "components/themes/windows31/Windows31ScreenLayout.h"
@@ -81,20 +80,17 @@ void NetworkModeSelectionActivity::buildScreen(UiScreen& screen) {
     const Rect body = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
     const auto insets = windows31_ui::bodyInsets(body, renderer.getScreenWidth(), renderer.getScreenHeight());
     screen.setContentMarginFromScreen(fui::Insets{insets.top, insets.right, insets.bottom, insets.left});
+    screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
   } else {
-    // Content below the GUI.drawHeader band, above the button hints.
-    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                  static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+    screen.setContentMarginFromScreen(fullWidthContentMargin());
   }
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   // rowItems_ was built once in the constructor and is reused here on every
   // repaint.
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_;
   props.count = static_cast<uint16_t>(rowCount_);
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.subtitleText = screen.theme().smallText;
   props.subtitleText.maxLines = 2;
   syncListViewport(screen, props);

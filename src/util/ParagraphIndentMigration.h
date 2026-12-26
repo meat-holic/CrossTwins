@@ -22,10 +22,9 @@ constexpr uint8_t paragraphIndentWidth(const uint8_t option) {
 }
 
 constexpr uint8_t migrateParagraphIndentOption(const bool hasSavedWidth, const int savedWidth,
-                                                const bool extraParagraphSpacing) {
+                                               const bool extraParagraphSpacing) {
   if (!hasSavedWidth) return extraParagraphSpacing ? PARAGRAPH_INDENT_OPTION_ZERO : PARAGRAPH_INDENT_OPTION_TWO;
-  if (savedWidth == 0) return PARAGRAPH_INDENT_OPTION_OFF;
-  if (savedWidth < 0) return PARAGRAPH_INDENT_OPTION_ZERO;
+  if (savedWidth <= 0) return PARAGRAPH_INDENT_OPTION_ZERO;
   if (savedWidth >= 5) return PARAGRAPH_INDENT_OPTION_FIVE;
   return static_cast<uint8_t>(savedWidth + PARAGRAPH_INDENT_OPTION_ZERO);
 }

@@ -22,6 +22,7 @@
 #include "activities/settings/SettingsActivity.h"
 #include "components/UITheme.h"
 #include "util/DictionaryRegistry.h"
+#include "util/ParagraphIndentMigration.h"
 #include "util/SlideSwitch.h"
 
 // Build the font family setting dynamically. When registry is non-null, SD card fonts
@@ -356,17 +357,25 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // Frontlit and lightless variants of a board share one binary (EEGO A4);
     // presence is the I2C probe result from Frontlight.begin(). The slide
     // switch's position owns its bound function (the light at boot too).
+#if FREEINK_CAP_FRONTLIGHT
     case StrId::STR_RESTORE_LIGHT_ON_WAKE:
       return !Frontlight.present() || slideSwitchOwnsLight();
+#endif
     case StrId::STR_BRIGHTNESS:
     case StrId::STR_FRONTLIGHT:
+    case StrId::STR_EDGE_LIGHT_SWIPES:
       return !Frontlight.present();
     case StrId::STR_WARMTH:
       return !Frontlight.present() || !Frontlight.hasColorTemperature();
+    // Persisted on every button board, but only the X3/X4 renderer uses it.
+    case StrId::STR_SUNLIGHT_FADING_FIX:
+      return !CrossPointSettings::fadingFixSupported();
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
+#if FREEINK_CAP_TOUCH
     case StrId::STR_TOUCH_READER_CONTROLS:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS);
+#endif
     // Tilt page turn needs an IMU with a gyroscope. A failed probe on one boot
     // must not drop the saved value.
     case StrId::STR_TILT_PAGE_TURN:
@@ -388,8 +397,7 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
   }
 }
 
-// Replaces the font family and size entries with options built from the fonts
-// present; other entries are left unchanged.
+// Replaces dynamic reader entries with options built on demand; other entries are left unchanged.
 inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry) {
   if (s.nameId == StrId::STR_FONT_FAMILY && registry && registry->getFamilyCount() > 0) {
     s = buildFontFamilySetting(registry);
@@ -403,7 +411,7 @@ inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry)
 inline std::vector<std::string> paragraphIndentLabels() {
   std::vector<std::string> options;
   options.reserve(PARAGRAPH_INDENT_OPTION_COUNT);
-  options.emplace_back(I18N.get(StrId::STR_STATE_OFF));
+  options.emplace_back(I18N.get(StrId::STR_BOOK_S_STYLE));
   for (uint8_t option = PARAGRAPH_INDENT_OPTION_ZERO; option < PARAGRAPH_INDENT_OPTION_COUNT; ++option) {
     options.push_back(std::to_string(paragraphIndentWidth(option)));
   }

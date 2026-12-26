@@ -1,4 +1,4 @@
-"""Static contract checks for paragraph indent Off/zero persistence and UI mapping."""
+"""Static wiring checks for paragraph indentation settings."""
 
 from pathlib import Path
 import unittest
@@ -21,10 +21,8 @@ class ParagraphIndentSettingTest(unittest.TestCase):
         self.assertIn("PARAGRAPH_INDENT_OPTION_COUNT - 1", settings_list)
         self.assertIn("paragraphIndentLabels()", settings_list_h)
         self.assertIn("s.type = SettingType::ENUM;", settings_list_h)
-        self.assertIn('doc["paragraphIndentation"]', settings_cpp)
-        self.assertIn('doc["paragraphIndentSpaces"]', settings_cpp)
-        self.assertIn("migrateParagraphIndentOption", settings_cpp)
-        self.assertIn("doc[\"paragraphIndentSpaces\"] = legacyIndent == PARAGRAPH_INDENT_OFF ? 0 : legacyIndent;", settings_cpp)
+        self.assertIn("paragraph_indent::writeJson(doc, s.paragraphIndentation)", settings_cpp)
+        self.assertIn("paragraph_indent::readJson(doc, paragraphIndentation", settings_cpp)
         self.assertIn("PARAGRAPH_INDENT_OPTION_OFF", migration)
         self.assertIn("PARAGRAPH_INDENT_OPTION_ZERO", migration)
 
@@ -36,7 +34,7 @@ class ParagraphIndentSettingTest(unittest.TestCase):
         settings_list_h = (ROOT / "src/SettingsList.h").read_text(encoding="utf-8")
 
         self.assertIn("paragraphIndentLabels()", activity)
-        self.assertIn("options.emplace_back(I18N.get(StrId::STR_STATE_OFF));", settings_list_h)
+        self.assertIn("options.emplace_back(I18N.get(StrId::STR_BOOK_S_STYLE));", settings_list_h)
         self.assertIn("std::to_string(paragraphIndentWidth(option))", settings_list_h)
         self.assertIn("SETTINGS.paragraphIndentation", activity)
         self.assertIn("SETTINGS.getParagraphIndentSpaces()", activity)

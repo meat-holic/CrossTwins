@@ -244,21 +244,19 @@ void AboutActivity::buildScreen(UiScreen& screen) {
     const Rect body = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
     const auto insets = windows31_ui::bodyInsets(body, renderer.getScreenWidth(), renderer.getScreenHeight());
     screen.setContentMarginFromScreen(fui::Insets{insets.top, insets.right, insets.bottom, insets.left});
+    screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
   } else {
-    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                  static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+    screen.setContentMarginFromScreen(fullWidthContentMargin());
   }
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   for (int i = 0; i < listCount(); i++) {
     rowItems_[i].value = rowValues_[i].c_str();
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_;
   props.count = static_cast<uint16_t>(listCount());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 1;

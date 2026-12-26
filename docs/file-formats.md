@@ -93,6 +93,22 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Upstream version 83
+
+Binary layout unchanged. TextBlock flags bit `0x04` marks text of an HTML `h1`–`h6`
+heading, so reading guidelines can skip it. Blocks nested in a heading now also stay
+on the page with the text after it, and a table cell line stores the distance from its
+cell to the right edge of the text area in `marginRight`. Version 82 was used only in development builds.
+
+### Upstream version 81
+
+Binary layout unchanged. Arabic ae (U+06D5) uses its final form, which changes the
+stored text measurements.
+
+### Upstream version 80
+
+Small caps measure with a smaller font size when one exists.
+
 ### Version 82 (CrossTwins Stable integration)
 
 Rebuilds Sections for upstream CSS text transforms, punctuation line breaking,
@@ -105,12 +121,14 @@ word positions are not reused after repagination. Source-offset anchors retain
 their format. Old Sections are dropped before the directory is moved because
 they contain image paths. The reading progress format is unchanged.
 
-The `paragraphIndentSpaces` header byte is now compared using an effective value
-where `0` through `5` mean explicit spaces and `6` means **Off** (follow the
-book's CSS `text-indent`). Earlier Sections used `0` for no forced indentation;
-those Sections remain reusable for explicit zero, while the new Off value
-mismatches the stored header and causes the Section to be rebuilt. The header
-size and Section version are unchanged.
+The `paragraphIndentSpaces` header byte uses `0` through `5` for explicit spaces
+and `255` for **Book's Style**, which follows the book's CSS `text-indent`.
+Sections built with the old Book's Style value `6` are rebuilt on access.
+Numeric header values, the header size, and the Section version stay the same.
+Book's Style clipping signatures keep the existing hash marker `6`.
+The develop experiment keeps v82 pagination and Arabic AE glyph measurements.
+Rebuilding can add heading information for guidelines to nested blocks.
+The header size and existing clipping signature calculation stay the same.
 
 ### Version 80 (CrossTwins)
 
@@ -507,14 +525,14 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-Historical ImHex pattern for upstream v74. CrossTwins v82 Sections use a different header and are not supported by this pattern.
+ImHex pattern for completed upstream v83 Sections. CrossTwins v82 uses its own 47-byte header and partial marker 0xC8.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 74
+#define EXPECTED_VERSION 83
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -548,6 +566,7 @@ enum WordStyle : u8 {
     STRIKETHROUGH = 8,
     SUP = 16,
     SUB = 32,
+    RUBY_CONTINUE = 64,  // follower word in a ruby group
     DISCRETIONARY_HYPHEN = 128  // trailing hyphen inserted by line breaking
 };
 
@@ -580,7 +599,7 @@ struct BlockStyle {
 
 struct TextBlock {
     u16 wordCount;
-    u8 flags [[comment("Bit 0: focus split arrays present. Bit 1: display text present (v74)")]];
+    u8 flags [[comment("Bit 0: focus split arrays present. Bit 1: display text present (v74). Bit 2: HTML heading (v83)")]];
     u16 textBytes [[comment("Total size of text[], including one NUL per word")]];
     u16 paragraphStartWord [[comment("Visual index of the paragraph's first logical word, 0xFFFF = continuation line")]];
     if ((flags & 2) != 0) {
@@ -607,6 +626,7 @@ struct TextBlock {
         }
     }
 
+    String rubyText[wordCount];
     BlockStyle blockStyle;
     u8 hasWordFonts;
     if (hasWordFonts != 0) {
@@ -687,12 +707,22 @@ struct FootnoteEntry {
     char href[FOOTNOTE_HREF_LEN];
 };
 
+struct PageLink {
+    char href[FOOTNOTE_HREF_LEN];
+    s16 x;
+    s16 y;
+    s16 width;
+    s16 height;
+};
+
 struct Page {
     u16 elementCount;
     PageElement elements[elementCount] [[inline]];
 
     u16 footnoteCount;
     FootnoteEntry footnotes[footnoteCount];
+    u16 linkCount;
+    PageLink links[linkCount];
 };
 
 struct AnchorEntry {
@@ -729,6 +759,7 @@ struct SectionBin {
     bool focusReadingEnabled;
     s8 characterSpacing;
     u8 wordSpacingPercent;
+    u8 publisherFonts; // 0 off, 1 ignore body font, 2 all
 
     u16 pageCount;
     u32 pageLutOffset;
@@ -766,9 +797,9 @@ struct SectionBin {
 SectionBin section @ 0x00;
 
 u32 fileSize = std::mem::size();
-u32 parsedSize = $;
+u32 parsedSize = section.visibleTextLutOffset + section.pageCount * 4;
 if (parsedSize != fileSize) {
-    std::warning(std::format("Unparsed data detected: {} bytes remaining at offset 0x{:X}", fileSize - parsedSize, parsedSize));
+    std::warning(std::format("Section end mismatch: expected 0x{:X}, file size 0x{:X}", parsedSize, fileSize));
 }
 ```
 
@@ -967,6 +998,13 @@ record's layout signature it stores `startOffset` and `endOffset` (uint32 chapte
 codepoint range, end exclusive; UINT32_MAX means unavailable), `syncRevision`
 (uint64), `pendingUpload` (one byte), and a 65-byte NUL-terminated sync ID. The
 chapter title, text length, and text follow. Versions 1–3 remain readable.
+
+Each numeric indentation width contributes a distinct marker to new layout
+signatures. Book's Style keeps its existing signature for the same layout.
+Clippings with chapter codepoint ranges can still highlight the matching text
+after repagination. Earlier numeric signatures did not identify the width, so
+page-local ranges alone cannot reattach those highlights. These clippings remain
+visible in the list with their original text. No clipping file upgrade is needed.
 
 Stable IDs are saved before upload. A sibling `.deleted` file stores fixed
 65-byte IDs awaiting server acknowledgement. Deletions are queued before the

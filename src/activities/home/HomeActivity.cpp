@@ -1,6 +1,7 @@
 #include "HomeActivity.h"
 
 #include <Bitmap.h>
+#include <CoverToBmpConverter.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
@@ -58,6 +59,9 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
     if (RecentBooksStore::isMissing(book)) {
       continue;
     }
+
+    // Keep the current file on its card; other recents follow Library eligibility.
+    if (!recentBooks.empty() && !library::isLibraryBookFile(book.path)) continue;
 
     recentBooks.push_back(book);
   }
@@ -176,7 +180,7 @@ bool HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     showLoadingOnce();
     if (isTextBook) {
       epub->setupCacheDir();
-      if (Txt::convertCoverImageToBmp(companionCover, thumbPath, height)) return true;
+      if (CoverToBmpConverter::coverFileToBmpFile(companionCover, thumbPath, height)) return true;
     } else if (epub->generateThumbBmpFromSource(height)) {
       return true;
     }

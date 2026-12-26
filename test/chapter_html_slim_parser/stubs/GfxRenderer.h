@@ -67,9 +67,15 @@ class GfxRenderer {
     int height;
   };
   mutable std::vector<FillRect> fillRects;
+  struct RectFill {
+    int x, y, width, height;
+    bool operator==(const RectFill&) const = default;
+  };
+  mutable std::vector<RectFill> rectFills;
   void fillRect(int x, int y, int width, int height, bool = true) const {
     boxPaints += 'b';
     fillRects.push_back({x, y, width, height});
+    rectFills.push_back({x, y, width, height});
   }
   void fillRectDither(int, int, int, int, Color) const { boxPaints += 's'; }
   // Fixture glyphs: 8 px advance, capitals 10 px tall.

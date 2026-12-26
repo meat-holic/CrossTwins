@@ -2,7 +2,7 @@
 #include <cstdint>
 
 // Numeric indent widths use cache values 0 through 5.
-inline constexpr uint8_t PARAGRAPH_INDENT_OFF = 6;
+inline constexpr uint8_t PARAGRAPH_INDENT_OFF = UINT8_MAX;
 
 // Which book-embedded (@font-face) fonts replace the reader font. Accents keeps the
 // reader font wherever the book uses its body font.
@@ -62,8 +62,11 @@ inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
   mix(static_cast<uint32_t>(spec.fontId));
   mix(static_cast<uint32_t>(spec.lineCompression * 1000.0f));
   mix(spec.extraParagraphSpacing);
-  // Off now follows the book's CSS indent and needs a distinct clipping identity.
-  if (spec.paragraphIndentSpaces == PARAGRAPH_INDENT_OFF) mix(PARAGRAPH_INDENT_OFF);
+  // Keep the historical Book's Style marker and use distinct odd markers for numeric widths.
+  // Mixing an odd value also flips parity relative to the old numeric path, which skipped this step.
+  constexpr uint32_t BOOK_STYLE_SIGNATURE_MARKER = 6;
+  mix(spec.paragraphIndentSpaces == PARAGRAPH_INDENT_OFF ? BOOK_STYLE_SIGNATURE_MARKER
+                                                         : 2U * spec.paragraphIndentSpaces + 1U);
   mix(static_cast<uint8_t>(spec.characterSpacing));
   mix(spec.wordSpacingPercent);
   mix(spec.paragraphAlignment);

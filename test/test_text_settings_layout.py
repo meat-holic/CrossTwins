@@ -58,9 +58,12 @@ korean_experimental_assistance_label = korean.split("STR_READING_ASSISTANCE: ", 
 korean_layout_assistance_label = korean.split("STR_LAYOUT_ASSISTANCE: ", 1)[1].splitlines()[0]
 enter = activity.split("  metrics_ =", 1)[1].split("\n  fonts_.clear();", 1)[0]
 build = activity.split("void TextSettingsActivity::buildScreen(UiScreen& screen) {", 1)[1]
-rows = "  fui::ListProps props;" + build.split("  fui::ListProps props;", 1)[1]
+rows_start = "  fui::ListProps props = makeListProps();"
+rows = rows_start + build.split(rows_start, 1)[1]
 rows = rows.split("\nconst char* TextSettingsActivity::confirmLabelText", 1)[0]
 build = build.split("\n  // rowItems_", 1)[0]
+host = (ROOT / "src/components/UiAppHost.cpp").read_text()
+make_props = method(host, "fui::ListProps UiAppHost::makeListProps() {").replace("UiAppHost::", "")
 sync = lists.split("void UiListActivity::syncListViewport(", 1)[1]
 sync = "void TextSettingsActivity::syncListViewport(" + sync.split(
     "\nvoid UiListActivity::drawChrome", 1
@@ -132,6 +135,7 @@ struct UITheme {
 constexpr const char* STR_TEXT_SETTINGS = "Text Settings";
 constexpr const char* STR_PREVIEW = """ + english.split("STR_PREVIEW: ", 1)[1].splitlines()[0] + r""";
 constexpr int UI_10_FONT_ID = 0, TOUCH_TAB_BAR_HEIGHT = 50, ACTION_TAB = 1, ACTION_ROW = 2;
+""" + make_props + r"""
 namespace textsettings {
   struct PreviewLayout {};
 """ + preview_caption + r"""
@@ -348,6 +352,7 @@ void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Or
   activity.renderer.orientation = orientation;
   activity.enterGeometry();
   const char* labels[] = {""" + style_labels + r"""};
+  const int rowCount = std::size(labels);
   for (const char* label : labels) {
     fui::ListItem row;
     row.label = label;
@@ -369,7 +374,7 @@ void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Or
   auto theme = uiThemeTokens(target);
   for (bool checked : {false, true}) {
     for (auto& row : activity.rowItems_) row.toggleChecked = checked;
-    for (int focus : {0, 1, 2, 3, 4}) {
+    for (int focus = 0; focus <= rowCount; ++focus) {
       activity.selected = focus;
       activity.nav.reset(focus);
       interactions.clear();
@@ -379,9 +384,11 @@ void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Or
       target.textStrings.clear();
       target.clippedText = false;
       activity.buildRows(screen);
-      if (activity.nav.drawnRows != 4) {
+      // Only the X4 in landscape is too short for every row, so its list scrolls.
+      const int top = activity.nav.top, drawn = activity.nav.drawnRows;
+      if (drawn < rowCount && device.height != 480) {
         std::fprintf(stderr, "%s orientation %d: list height %d, full rows %d\n",
-                     profile.name, static_cast<int>(orientation), screen.contentRect().height, activity.nav.drawnRows);
+                     profile.name, static_cast<int>(orientation), screen.contentRect().height, drawn);
       }
       assert(activity.nav.top == 0);
       assert(activity.nav.drawnRows == 4);
