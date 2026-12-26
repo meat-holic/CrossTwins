@@ -21,9 +21,9 @@ class ReaderLayoutContractTest(unittest.TestCase):
         self.assertIn("SCREEN_MARGIN_MAX = 40", settings_header)
         self.assertIn("screenMargin = SCREEN_MARGIN_MIN", settings_header)
         self.assertIn(
-            'SettingInfo::Value(StrId::STR_PARAGRAPH_WIDTH, &CrossPointSettings::screenMargin,', settings_list
+            'value(StrId::STR_PARAGRAPH_WIDTH, &S::screenMargin,', settings_list
         )
-        self.assertIn('"screenMargin", StrId::STR_CAT_READER)', settings_list)
+        self.assertIn('"screenMargin", StrId::STR_CAT_READER,', settings_list)
         self.assertIn("optionPopup_.show(StrId::STR_PARAGRAPH_WIDTH", text_activity)
         self.assertIn("readerLayout::paragraphWidthLevelFromScreenMargin", text_activity)
         self.assertIn("screenMarginAfterParagraphWidthLevelSelection", text_activity)

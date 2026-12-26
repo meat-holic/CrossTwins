@@ -121,8 +121,20 @@ struct GfxRenderer {
   std::array<int, 4> getClipRect() const { return clip; }
   void setClipRect(int x, int y, int w, int h) const { clip = {x, y, w, h}; }
 };
+// The real Windows screen contract is tested by test_windows31_screen_opt_in.py.
+struct CrossPointSettings { enum { WINDOWS_31 = 7 }; };
+namespace windows31_ui {
+  fui::Insets bodyInsets(Rect, int, int) { assert(false); return {}; }
+}
+struct Windows31Theme {
+  static int windowTitleBarHeight(const GfxRenderer&) { assert(false); return 0; }
+  static Rect windowBodyRect(Rect rect, int) { assert(false); return rect; }
+  static void drawWindowFrame(const GfxRenderer&, Rect, const char*, bool) { assert(false); }
+};
+Rect windows31TextSettingsFrame(const GfxRenderer&, int) { assert(false); return Rect{}; }
 struct UITheme {
   ThemeMetrics metrics;
+  bool isThemeActive(int) const { return false; }
   static UITheme& getInstance() { static UITheme instance; return instance; }
   const ThemeMetrics& getMetrics() const { return metrics; }
   Rect getContentArea(const GfxRenderer&);
@@ -154,6 +166,8 @@ struct UiTabListActivity {
   fui::TabIndicator tabIndicator(int) const { return fui::TabIndicator::None; }
   int ringPos() const { return selected; }
   void buildTabBar(UiScreen&);
+  void buildTabBar(UiScreen&, const fui::Rect&);
+  void buildTabBarWithBounds(UiScreen&, const fui::Rect*);
 };
 struct TextSettingsActivity : UiTabListActivity {
   enum class Tab { Family, Size, Layout, Style, ReadingAssistance };
@@ -179,7 +193,9 @@ struct TextSettingsActivity : UiTabListActivity {
   }
   void buildScreen(UiScreen& screen) {""" + build + r"""
   }
-  void buildRows(UiScreen& screen) {""" + rows + r"""
+  void buildRows(UiScreen& screen) {
+    const bool windows31 = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
+""" + rows + r"""
   void drawChrome() {""" + chrome + r"""
 };
 """ + sync + method(

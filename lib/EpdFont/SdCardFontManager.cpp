@@ -59,8 +59,9 @@ int SdCardFontManager::loadFile(const SdCardFontFamilyInfo& family, const SdCard
 
   LOG_DBG("SDMGR", "Loaded %s size=%u id=%d styles=%u", path, file.pointSize, fontId, font->styleCount());
 
-  EpdFontFamily fontFamily(file.pointSize, font->getEpdFont(0), font->getEpdFont(1), font->getEpdFont(2),
-                           font->getEpdFont(3));
+  // cpfont packages can contain only a non-regular style. Use the same face as prewarm.
+  auto* regular = font->getEpdFont(font->resolveStyle(EpdFontFamily::REGULAR));
+  EpdFontFamily fontFamily(file.pointSize, regular, font->getEpdFont(1), font->getEpdFont(2), font->getEpdFont(3));
   fontFamily.setGlyphFallback(glyphFallback);
   renderer.insertFont(fontId, fontFamily);
   return fontId;

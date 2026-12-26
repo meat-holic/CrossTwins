@@ -31,11 +31,13 @@ TEST(I18nLocaleFallbackTest, RemovedAndUnknownSavedCodesFallBackToEnglish) {
   I18N.setLanguage(Language::EN);
 }
 
-TEST(I18nLocaleFallbackTest, RemovedLocaleCharacterSetsFallBackToEnglish) {
+TEST(I18nLocaleFallbackTest, LegacyLocaleMetadataRemainsAvailableAfterUiFallback) {
+  EXPECT_STREQ("FR", LANGUAGE_CODES[static_cast<size_t>(Language::FR)]);
+  EXPECT_NE(nullptr, LANGUAGE_NAMES[static_cast<size_t>(Language::FR)]);
   for (const auto language : {Language::FR, static_cast<Language>(255)}) {
     I18N.setLanguage(language);
-    EXPECT_STREQ(CHARACTER_SETS[static_cast<size_t>(Language::EN)],
-                 CHARACTER_SETS[static_cast<size_t>(I18N.getLanguage())]);
+    EXPECT_EQ(Language::EN, I18N.getLanguage());
+    EXPECT_STREQ("EN", LANGUAGE_CODES[static_cast<size_t>(I18N.getLanguage())]);
   }
 }
 

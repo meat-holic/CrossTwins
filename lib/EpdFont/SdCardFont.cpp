@@ -1069,7 +1069,7 @@ int SdCardFont::prewarm(const char* utf8Text, uint8_t styleMask, bool metadataOn
 
 bool SdCardFont::prepareUiText(const std::span<const char* const> texts, const bool requireCoverage) {
   if (!loaded_ || corruptGlyphsLogged_) return false;
-  const auto& regular = styleData(0);
+  const auto& regular = styleData(resolveStyle(EpdFontFamily::REGULAR));
   if (requireCoverage) {
     for (const char* text : texts) {
       auto* cursor = reinterpret_cast<const uint8_t*>(text);

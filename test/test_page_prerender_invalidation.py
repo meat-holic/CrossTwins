@@ -25,6 +25,8 @@ harness = r"""
 
 struct Settings {
   bool textAntiAliasing = true;
+  bool readingGuidelinesEnabled = false;
+  bool lineTrackingEnabled = false;
   int indent = 2;
   void saveToFile() {}
 } SETTINGS;
@@ -80,6 +82,14 @@ int main() {
   Reader reader;
   reader.prerenderNextPageAndTurn();
   assert(reader.renderTakesPrerender());
+  SETTINGS.readingGuidelinesEnabled = true;
+  reader.prerenderNextPageAndTurn();
+  assert(!reader.renderTakesPrerender());
+  SETTINGS.readingGuidelinesEnabled = false;
+  SETTINGS.lineTrackingEnabled = true;
+  reader.prerenderNextPageAndTurn();
+  assert(!reader.renderTakesPrerender());
+  SETTINGS.lineTrackingEnabled = false;
 
   // A text setting changes between the turn and its render, from the toolbar
   // (applyReaderTextSettings) or the classic menu (a bare section.reset()).

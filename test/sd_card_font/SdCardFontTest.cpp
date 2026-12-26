@@ -1,3 +1,4 @@
+#include <EpdFontFamily.h>
 #include <HalStorage.h>
 #include <SdCardFont.h>
 #include <Utf8.h>
@@ -112,6 +113,16 @@ TEST(SdCardFontUiText, PreparesMixedTitleEllipsisAndDigitsWithoutRepeatedReads) 
   font.releaseResidentCaches();
   EXPECT_TRUE(font.prepareUiText(texts, true));
   EXPECT_GT(sdFontTestReads, reads);
+}
+
+TEST(SdCardFontUiText, PreparesTheResolvedStyleWhenRegularIsAbsent) {
+  makeUiFont();
+  sdFontTestFile[32] = EpdFontFamily::BOLD;
+  SdCardFont font;
+  ASSERT_TRUE(font.load("/Compact_8.cpfont"));
+  ASSERT_FALSE(font.hasStyle(EpdFontFamily::REGULAR));
+  const char* texts[] = {"0", "A\xea\xb0\x80"};
+  EXPECT_TRUE(font.prepareUiText(texts, true));
 }
 
 TEST(SdCardFontUiText, ReportsMissingCoverageAndKeepsOrdinaryUiFallbackAvailable) {

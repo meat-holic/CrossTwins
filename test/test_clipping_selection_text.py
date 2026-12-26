@@ -273,6 +273,9 @@ void Page::render(Renderer& renderer, int font, int x, int y) const {
     if (line->getTag() == TAG_PageLine) line->block.render(renderer, font, x + line->xPos, y + line->yPos);
 }
 namespace EpubReaderUtils {
+void renderClipPage(auto& renderer, const auto& page, int fontId, int x, int y, int, int, int, int) {
+  page.render(renderer, fontId, x, y);
+}
 void renderPage(Renderer& renderer, const Page& page, int font, int x, int y) { page.render(renderer, font, x, y); }
 }
 struct HalDisplay { static constexpr int FAST_REFRESH = 0; };

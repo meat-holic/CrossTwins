@@ -9,7 +9,6 @@ constexpr ThemeMetrics values = [] {
   metrics.topPadding = 12;
   metrics.headerSidePadding = 18;
   metrics.headerTitleAlign = 1;
-  metrics.headerClockCentered = true;
   metrics.contentSidePadding = 12;
   metrics.homeRecentBooksCount = MAX_RECENT_BOOKS;
   metrics.homeContinueReadingInMenu = false;

@@ -23,6 +23,7 @@
 #include "components/RecentBookProgress.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#include "components/icons/headerIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/search32.h"
 #include "components/themes/windows31/Windows31Theme.h"
