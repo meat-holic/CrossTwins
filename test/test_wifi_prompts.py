@@ -48,6 +48,7 @@ struct MappedInputManager {
 };
 using Button = MappedInputManager::Button;
 struct OptionPopup {
+  enum class MessageIcon { None, Information, Warning };
   bool active = false;
   struct Index {
     int value = 0;
@@ -61,7 +62,7 @@ struct OptionPopup {
   std::vector<std::string> ownedStrings;
   std::function<void(int)> onSelectCallback;
   void showMessage(const char* titleStr, const char* messageStr, const char* const* options, int count, int current,
-                   std::function<void(int)> onSelect, const char* headlineStr) {
+                   std::function<void(int)> onSelect, const char* headlineStr, MessageIcon) {
     title = titleStr;
     message = messageStr;
     headline = headlineStr;

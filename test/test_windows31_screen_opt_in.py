@@ -24,6 +24,15 @@ class Windows31ScreenOptInTest(unittest.TestCase):
                     return source[opening + 1 : index]
         raise AssertionError(f"Unclosed function body: {signature}")
 
+    def test_windows31_saved_identity_is_valid_and_round_trips(self):
+        header = self.read("src/CrossPointSettings.h")
+        source = self.read("src/CrossPointSettings.cpp")
+        self.assertRegex(header, r"WINDOWS_31 = 7,\s*UI_THEME_COUNT = 8")
+        self.assertIn('doc["uiTheme"] = uiTheme', source)
+        self.assertIn("uiTheme = clamp(storedTheme, static_cast<uint8_t>(UI_THEME_COUNT), LYRA)", source)
+        self.assertIn("case CrossPointSettings::UI_THEME::WINDOWS_31",
+                      self.read("src/components/UITheme.cpp"))
+
     def test_file_browser_keeps_existing_theme_path_and_opts_in(self):
         source = self.read("src/activities/home/FileBrowserActivity.cpp")
         self.assertIn("isThemeActive(CrossPointSettings::WINDOWS_31)", source)
@@ -39,7 +48,10 @@ class Windows31ScreenOptInTest(unittest.TestCase):
         self.assertIn("listIconFor(icon, 32)", source)
         self.assertIn("Windows31Theme::drawWindows31ButtonHints", source)
         self.assertIn("GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4)", source)
-        self.assertIn("header.title = windows31Theme ? nullptr : headerTitle()", source)
+        header = self.function_body(source, "void LibraryListActivity::buildHeader(")
+        self.assertIn("Windows31Theme::isActive()", header)
+        self.assertIn("header.title = nullptr", header)
+        self.assertIn("catalogScreenHeader(screen, renderer, headerTitle()", header)
 
     def test_window_geometry_clamps_to_safe_content_and_preserves_body_insets(self):
         source = self.read("src/components/themes/windows31/Windows31Theme.cpp")
@@ -211,11 +223,16 @@ class Windows31ScreenOptInTest(unittest.TestCase):
         wifi = self.read("src/activities/network/WifiSelectionActivity.cpp")
         render = self.function_body(wifi, "void WifiSelectionActivity::render(")
         build = self.function_body(wifi, "void WifiSelectionActivity::buildListScreen(")
-        dialog = self.function_body(wifi, "void WifiSelectionActivity::buildPromptDialog(")
+        popup = self.read("src/components/OptionPopup.h")
+        dialog = self.function_body(popup, "void render(GfxRenderer& renderer")
         self.assertIn("Windows31Theme::drawWindowFrame", render)
         self.assertIn("Windows31Theme::windowBodyRect", render)
         self.assertIn("screen.setContentMarginFromScreen(windows31BodyInsets", build)
-        self.assertIn("props.styles.normal.radius = 0", dialog)
+        self.assertIn("OptionPopup::ChromeStyle::Windows31", render)
+        self.assertIn("prompt.processRender", render)
+        self.assertIn("Windows31Theme::windowBodyRect(outer, titleBarHeight)", dialog)
+        self.assertIn("OptionPopup::MessageIcon::Information", wifi)
+        self.assertIn("OptionPopup::MessageIcon::Warning", wifi)
         self.assertIn("Windows31Theme::drawWindows31ButtonHints", self.function_body(wifi, "void WifiSelectionActivity::drawNetworkButtonHints("))
         self.assertIn("startWifiScan()", wifi)
         self.assertIn("attemptConnection()", wifi)

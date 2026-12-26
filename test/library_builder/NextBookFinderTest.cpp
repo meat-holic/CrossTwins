@@ -79,3 +79,28 @@ TEST_F(NextBookFinderTest, ReturnsNoSuggestionsWhenPathBufferAllocationFails) {
   EXPECT_TRUE(NextBookFinder::findNextBooks("/A.txt", 2).empty());
   EXPECT_TRUE(fake::failureTriggered);
 }
+
+TEST_F(NextBookFinderTest, SortsCandidatesNaturallyAndSkipsEquivalentAliases) {
+  for (const auto* name : {"Book 10.epub", "Book 2.epub", "Book 01.epub", "Book 1.EPUB", "Book 1.5.epub", "Book 3.epub",
+                           ".Book 4.epub", "Folder 5.epub/child.txt", "Unsupported 6.bin"}) {
+    fake::add(std::string("/Books/") + name);
+  }
+  const auto books = NextBookFinder::findNextBooks("/Books/Book 1.epub", 5);
+  EXPECT_EQ(books, (std::vector<std::string>{"Book 1.5.epub", "Book 2.epub", "Book 3.epub", "Book 10.epub"}));
+}
+
+TEST_F(NextBookFinderTest, KeepsOnlyTheFirstCandidatesAfterTheCurrentBook) {
+  for (const auto* name : {"Book 10.epub", "Book 1.10.epub", "Book 1.2.epub", "Book 1.02.epub"}) {
+    fake::add(std::string("/Books/") + name);
+  }
+  const auto books = NextBookFinder::findNextBooks("/Books/Book 1.epub", 2);
+  EXPECT_EQ(books, (std::vector<std::string>{"Book 1.2.epub", "Book 1.02.epub"}));
+}
+
+TEST_F(NextBookFinderTest, SkipsDottedNumericLeadingZeroAliases) {
+  for (const auto* name : {"Book 1.02.epub", "Book 1.10.epub", "Book 1.3.epub"}) {
+    fake::add(std::string("/Books/") + name);
+  }
+  const auto books = NextBookFinder::findNextBooks("/Books/Book 1.2.epub", 5);
+  EXPECT_EQ(books, (std::vector<std::string>{"Book 1.3.epub", "Book 1.10.epub"}));
+}
