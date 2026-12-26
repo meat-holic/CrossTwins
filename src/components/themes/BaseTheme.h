@@ -230,8 +230,8 @@ class BaseTheme {
   static bool drawCoverThumbFill(const GfxRenderer& renderer, const Bitmap& bitmap, Rect slot, int xOffset = 0);
   static constexpr int PROGRESS_LABEL_GAP = 15;
   static void drawProgressBar(const GfxRenderer& renderer, Rect rect, size_t current, size_t total);
-  void drawBatteryLeft(const GfxRenderer& renderer, Rect rect,
-                       bool showPercentage = true) const;  // Left aligned (reader mode)
+  void drawBatteryLeft(const GfxRenderer& renderer, Rect rect, uint16_t percentage, const char* percentageText,
+                       int fontId) const;
   virtual void fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const;
   virtual void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                const char* btn4) const;

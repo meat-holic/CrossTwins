@@ -85,6 +85,69 @@ void makeFont(uint32_t glyphs = GLYPHS) {
   }
 }
 
+// A small status-bar subset, including the characters needed for a mixed title and ellipsis.
+void makeUiFont() {
+  constexpr uint32_t codepoints[] = {'0', 'A', 0x2026, FIRST, 0xFFFD};
+  makeFont(std::size(codepoints));
+  sdFontTestFile.insert(sdFontTestFile.begin() + 64, (std::size(codepoints) - 2) * 12, 0);
+  put32(36, std::size(codepoints));
+  for (uint32_t i = 0; i < std::size(codepoints); ++i) {
+    put32(64 + 12 * i, codepoints[i]);
+    put32(68 + 12 * i, codepoints[i]);
+    put32(72 + 12 * i, i);
+  }
+}
+
+TEST(SdCardFontUiText, PreparesMixedTitleEllipsisAndDigitsWithoutRepeatedReads) {
+  makeUiFont();
+  SdCardFont font;
+  ASSERT_TRUE(font.load("/Compact_8.cpfont"));
+  const char* texts[] = {"0", "A\xea\xb0\x80", "\xe2\x80\xa6"};
+  ASSERT_TRUE(font.prepareUiText(texts, true));
+  const auto reads = sdFontTestReads;
+  const auto allocations = nothrowArrayAllocations;
+  EXPECT_TRUE(font.prepareUiText(texts, true));
+  EXPECT_EQ(sdFontTestReads, reads);
+  EXPECT_EQ(nothrowArrayAllocations, allocations);
+  font.releaseResidentCaches();
+  EXPECT_TRUE(font.prepareUiText(texts, true));
+  EXPECT_GT(sdFontTestReads, reads);
+}
+
+TEST(SdCardFontUiText, ReportsMissingCoverageAndKeepsOrdinaryUiFallbackAvailable) {
+  makeUiFont();
+  SdCardFont font;
+  ASSERT_TRUE(font.load("/Compact_8.cpfont"));
+  const char* texts[] = {"0", "A\xea\xb0\x80Z"};
+  EXPECT_FALSE(font.prepareUiText(texts, true));
+  EXPECT_TRUE(font.prepareUiText(texts, false));
+}
+
+TEST(SdCardFontUiText, ReportsAllocationAndReadFailuresBeforeLayout) {
+  makeUiFont();
+  SdCardFont font;
+  ASSERT_TRUE(font.load("/Compact_8.cpfont"));
+  const char* texts[] = {"0", "A\xea\xb0\x80"};
+  failNextArraySize = SdCardFont::MAX_PAGE_GLYPHS * sizeof(uint32_t);
+  EXPECT_FALSE(font.prepareUiText(texts, true));
+  EXPECT_EQ(failNextArraySize, 0u);
+
+  sdFontTestFile.resize(64 + 5 * 12);
+  EXPECT_FALSE(font.prepareUiText(texts, true));
+}
+
+TEST(SdCardFontUiText, RejectsCorruptGlyphsEvenWhenCached) {
+  makeUiFont();
+  SdCardFont font;
+  ASSERT_TRUE(font.load("/Compact_8.cpfont"));
+  // Leave dimensions intact and make the first glyph's packed byte count invalid.
+  put16(64 + 5 * 12 + offsetof(EpdGlyph, dataLength), 1);
+  const char* texts[] = {"0", "A\xea\xb0\x80"};
+  EXPECT_FALSE(font.prepareUiText(texts, true));
+  EXPECT_FALSE(font.prepareUiText(texts, true));
+  EXPECT_TRUE(SdCardFont::takeCorruptGlyphNotice());
+}
+
 // Six Latin glyphs 'A'..'F' plus U+FFFD, with left classes for 'A' and 'C',
 // right classes for 'B' and 'D', and a class matrix whose top-left 2×2 corner
 // holds their pairs. `extraEntries` appends entries for U+0100 onwards to both

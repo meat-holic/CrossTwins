@@ -417,6 +417,21 @@ void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, con
   sdIt->second->prewarm(text, styleMask, metadataOnly, /*loadKernLig=*/false);
 }
 
+bool GfxRenderer::prepareSdUiText(const int fontId, const std::span<const char* const> texts,
+                                  const bool requireCoverage) const {
+  const auto font = sdCardFonts_.find(fontId);
+  if (font == sdCardFonts_.end()) return !requireCoverage;
+  if (requireCoverage) {
+    for (const char* text : texts) {
+      if (!text) continue;
+      const auto scan = utf8ScanText(text);
+      // Visual forms can change when a title is truncated. Keep those titles on the normal UI path.
+      if (scan.rtl || scan.complexScript || scan.tokenPlanes) return false;
+    }
+  }
+  return font->second->prepareUiText(texts, requireCoverage);
+}
+
 // Translate logical (x,y) coordinates to physical panel coordinates based on current orientation
 // This should always be inlined for better performance
 static inline void rotateCoordinates(const GfxRenderer::Orientation orientation, const int x, const int y, int* phyX,

@@ -143,6 +143,10 @@ struct UiFontSize {
   uint8_t pointSize;
 };
 constexpr UiFontSize kUiFontSizes[] = {{UI_FONT_ID, 10}};
+constexpr int kStatusBarFontId = 0x53544238;         // STB8
+constexpr int kStatusBarBuiltinFontId = 0x53544242;  // STBB
+static_assert(kStatusBarFontId != UI_FONT_ID && kStatusBarFontId != BUILTIN_READER_FONT_ID);
+static_assert(kStatusBarBuiltinFontId != UI_FONT_ID && kStatusBarBuiltinFontId != BUILTIN_READER_FONT_ID);
 
 }  // namespace
 
@@ -487,6 +491,19 @@ const char* SdCardFontSystem::activeUiFontName() const {
   return activeUiFontName_;
 }
 
+int SdCardFontSystem::statusBarFontId(GfxRenderer& renderer, const std::span<const char* const> texts) const {
+  // Font scans still collect the ordinary UI font. Warm the optional face only when drawing.
+  if (renderer.isFontCacheScanning()) return UI_FONT_ID;
+  if (renderer.prepareSdUiText(kStatusBarFontId, texts, true)) return kStatusBarFontId;
+  if (renderer.prepareSdUiText(UI_FONT_ID, texts, false)) return UI_FONT_ID;
+
+  // The selected 10pt bitmap may be unreadable too, e.g. after SD removal.
+  if (!renderer.getFontMap().contains(kStatusBarBuiltinFontId)) {
+    renderer.insertFont(kStatusBarBuiltinFontId, *builtinUiFonts_[0]);
+  }
+  return kStatusBarBuiltinFontId;
+}
+
 bool SdCardFontSystem::supportsUiFont(const SdCardFontFamilyInfo& family) {
   if (family.vector) return CROSSPOINT_VECTOR_FONTS;
   return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes),
@@ -504,10 +521,16 @@ bool SdCardFontSystem::loadUiCpfonts(const SdCardFontFamilyInfo& family, GfxRend
       return false;
     }
   }
+  if (family.hasSize(8) && HalMemory::getInternalHeap().freeBytes >= kMinInternalFree &&
+      uiCpfonts_.loadFamilyVariant(family, renderer, 8, kStatusBarFontId) &&
+      HalMemory::getInternalHeap().freeBytes < kMinInternalFree) {
+    uiCpfonts_.unloadFont(renderer, kStatusBarFontId);
+  }
   return true;
 }
 
 bool SdCardFontSystem::applyUiFont(GfxRenderer& renderer, const char* want) {
+  renderer.removeFont(kStatusBarBuiltinFontId);
 #if CROSSPOINT_VECTOR_FONTS
   unloadUiTtf(renderer);
   uiTtfFailed_.store(false, std::memory_order_relaxed);

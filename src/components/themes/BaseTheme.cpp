@@ -16,6 +16,7 @@
 
 #include "I18n.h"
 #include "RecentBooksStore.h"
+#include "SdCardFontSystem.h"
 #include "clippings/SelectionGeometry.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UIScale.h"
@@ -39,6 +40,16 @@ constexpr int bookmarkStatusIconWidth = 16;
 constexpr int bookmarkStatusIconHeight = 14;
 constexpr int bookmarkStatusIconGap = 4;
 constexpr int bookmarkStatusIconTopCrop = 2;
+
+int statusBarIconOffset(const GfxRenderer& renderer, const int fontId, const int iconHeight, const int fallback) {
+  const auto font = renderer.getFontMap().find(fontId);
+  if (font != renderer.getFontMap().end()) {
+    if (const auto glyph = font->second.getGlyph('0', EpdFontFamily::REGULAR)) {
+      return renderer.getFontAscenderSize(fontId) - glyph->top + (glyph->height - iconHeight) / 2;
+    }
+  }
+  return fallback;
+}
 
 void drawBookmarkStatusIcon(const GfxRenderer& renderer, const int x, const int y) {
   constexpr int bytesPerRow = bookmarkStatusIconWidth / 8;
@@ -106,23 +117,11 @@ void BaseTheme::fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t
   }
 }
 
-void BaseTheme::drawBatteryLeft(const GfxRenderer& renderer, Rect rect, const bool showPercentage) const {
-  // Left aligned: icon on left, percentage on right (reader mode)
-  const uint16_t percentage = powerManager.getBatteryPercentage();
-  // Center the icon on the digits' ink, which sits a font-dependent distance
-  // below the text line's top (the font scales with uiScale).
-  int y = rect.y + 6;
-  const auto fontIt = renderer.getFontMap().find(SMALL_FONT_ID);
-  if (fontIt != renderer.getFontMap().end()) {
-    if (const auto glyph = fontIt->second.getGlyph('0', EpdFontFamily::REGULAR)) {
-      const int inkTop = renderer.getFontAscenderSize(SMALL_FONT_ID) - static_cast<int>(glyph->top);
-      y = rect.y + inkTop + (static_cast<int>(glyph->height) - rect.height) / 2;
-    }
-  }
-
-  if (showPercentage) {
-    const auto percentageText = std::to_string(percentage) + "%";
-    renderer.drawText(SMALL_FONT_ID, rect.x + batteryPercentSpacing + rect.width, rect.y, percentageText.c_str());
+void BaseTheme::drawBatteryLeft(const GfxRenderer& renderer, Rect rect, const uint16_t percentage,
+                                const char* percentageText, const int fontId) const {
+  const int y = rect.y + statusBarIconOffset(renderer, fontId, rect.height, 6);
+  if (*percentageText) {
+    renderer.drawText(fontId, rect.x + batteryPercentSpacing + rect.width, rect.y, percentageText);
   }
 
   const Rect iconRect{rect.x, y, rect.width, rect.height};
@@ -892,15 +891,12 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   int leftClusterWidth = 0;
   int rightClusterWidth = 0;
 
+  const bool showEstimate = pageCountEstimated && sb.showChapterPageCount;
+  char progressStr[32] = {};
   if (sb.showBookProgressPercent || sb.showChapterPageCount) {
-    // Right aligned text for progress counter
-    char progressStr[32];
     // Not "%.0f": newlib keeps the buffers of a float conversion for the task's lifetime, and this
     // first runs during chapter layout, where they split the largest free heap block.
     const int bookPercent = static_cast<int>(bookProgress + 0.5f);
-
-    // Draw the estimate marker separately so it can use the next UI font size.
-    const bool showEstimate = pageCountEstimated && sb.showChapterPageCount;
 
     if (sb.showBookProgressPercent && sb.showChapterPageCount) {
       snprintf(progressStr, sizeof(progressStr), "%d/%d  %d%%", currentPage, pageCount, bookPercent);
@@ -909,17 +905,41 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
     } else {
       snprintf(progressStr, sizeof(progressStr), "%d/%d", currentPage, pageCount);
     }
+  }
 
-    int progressTextWidth = renderer.getTextWidth(SMALL_FONT_ID, progressStr);
-    const int estimateWidth = showEstimate ? renderer.getTextWidth(UI_10_FONT_ID, "~") : 0;
-    constexpr int estimateGap = 2;
-    const int estimateSpacing = showEstimate ? estimateGap : 0;
+  const uint16_t batteryPercent = sb.showBattery ? powerManager.getBatteryPercentage() : 0;
+  char batteryText[8] = {};
+  if (sb.showBattery && sb.showBatteryPercent) {
+    snprintf(batteryText, sizeof(batteryText), "%u%%", static_cast<unsigned>(batteryPercent));
+  }
+  char timeBuf[9] = {};
+  const bool showTime =
+      sb.showsClock() && halClock.isAvailable() && halClock.formatTime(timeBuf, sizeof(timeBuf), sb.clock12h);
+
+  const bool showBookmark = showStatusBarTextLane && isPageBookmarked;
+  const bool showTitle = title && *title;
+  const bool needsDigits = sb.showBattery || showBookmark;
+  const char* texts[] = {progressStr,
+                         showEstimate ? "~" : nullptr,
+                         batteryText,
+                         showTime ? timeBuf : nullptr,
+                         needsDigits ? "0" : nullptr,
+                         title,
+                         showTitle ? "\xe2\x80\xa6" : nullptr};
+  const int fontId = *progressStr || needsDigits || showTime || showTitle
+                         ? sdFontSystem.statusBarFontId(renderer, texts)
+                         : SMALL_FONT_ID;
+  if (fontId != SMALL_FONT_ID) {
+    textY += (renderer.getLineHeight(SMALL_FONT_ID) - renderer.getLineHeight(fontId)) / 2;
+  }
+
+  if (*progressStr) {
+    const int progressTextWidth = renderer.getTextWidth(fontId, progressStr);
+    const int estimateWidth = showEstimate ? renderer.getTextWidth(fontId, "~") : 0;
+    const int estimateSpacing = showEstimate ? 2 : 0;
     const int progressX = rightClusterX - estimateWidth - estimateSpacing - progressTextWidth;
-    if (showEstimate) {
-      const int estimateY = textY + (renderer.getLineHeight(SMALL_FONT_ID) - renderer.getLineHeight(UI_10_FONT_ID)) / 2;
-      renderer.drawText(UI_10_FONT_ID, progressX, estimateY, "~");
-    }
-    renderer.drawText(SMALL_FONT_ID, progressX + estimateWidth + estimateSpacing, textY, progressStr);
+    if (showEstimate) renderer.drawText(fontId, progressX, textY, "~");
+    renderer.drawText(fontId, progressX + estimateWidth + estimateSpacing, textY, progressStr);
 
     rightClusterWidth += estimateWidth + estimateSpacing + progressTextWidth;
   }
@@ -961,55 +981,43 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   }
 
   // Draw Battery
-  const bool showBatteryPercentage = sb.showBatteryPercent;
-
   if (sb.showBattery) {
     GUI.drawBatteryLeft(renderer,
                         Rect{leftClusterX + leftClusterWidth, textY, metrics.batteryWidth, metrics.batteryHeight},
-                        showBatteryPercentage);
-    int batteryWidth = metrics.batteryWidth;
-
-    if (showBatteryPercentage) {
-      const uint16_t percentage = powerManager.getBatteryPercentage();
-      // width of icon + spacing + text for layout purposes
-      batteryWidth +=
-          batteryPercentSpacing + renderer.getTextWidth(SMALL_FONT_ID, (std::to_string(percentage) + "%").c_str());
-    }
-
-    leftClusterWidth += batteryWidth;
+                        batteryPercent, batteryText, fontId);
+    leftClusterWidth += metrics.batteryWidth;
+    if (*batteryText) leftClusterWidth += batteryPercentSpacing + renderer.getTextWidth(fontId, batteryText);
   }
 
   // Draw Clock (any board whose RTC probe succeeded)
-  if (sb.showsClock() && halClock.isAvailable()) {
-    char timeBuf[9];
-    if (halClock.formatTime(timeBuf, sizeof(timeBuf), sb.clock12h)) {
-      int clockTextWidth = renderer.getTextWidth(SMALL_FONT_ID, timeBuf);
-      int clockX = 0;
-      // Position to the left or right of the progress text (with a small gap)
-      if (sb.clockMode == CrossPointSettings::STATUS_BAR_CLOCK_LEFT) {
-        const int clockGap = leftClusterWidth > 0 ? 10 : 0;
-        clockX = leftClusterX + leftClusterWidth + clockGap;
-        leftClusterWidth += clockTextWidth + clockGap;
-      } else if (sb.clockMode == CrossPointSettings::STATUS_BAR_CLOCK_RIGHT) {
-        const int clockGap = rightClusterWidth > 0 ? 10 : 0;
-        clockX = rightClusterX - rightClusterWidth - clockGap - clockTextWidth;
-        rightClusterWidth += clockTextWidth + clockGap;
-      }
-      renderer.drawText(SMALL_FONT_ID, clockX, textY, timeBuf);
+  if (showTime) {
+    const int clockTextWidth = renderer.getTextWidth(fontId, timeBuf);
+    int clockX = 0;
+    // Position to the left or right of the progress text (with a small gap)
+    if (sb.clockMode == CrossPointSettings::STATUS_BAR_CLOCK_LEFT) {
+      const int clockGap = leftClusterWidth > 0 ? 10 : 0;
+      clockX = leftClusterX + leftClusterWidth + clockGap;
+      leftClusterWidth += clockTextWidth + clockGap;
+    } else if (sb.clockMode == CrossPointSettings::STATUS_BAR_CLOCK_RIGHT) {
+      const int clockGap = rightClusterWidth > 0 ? 10 : 0;
+      clockX = rightClusterX - rightClusterWidth - clockGap - clockTextWidth;
+      rightClusterWidth += clockTextWidth + clockGap;
     }
+    renderer.drawText(fontId, clockX, textY, timeBuf);
   }
 
   // Draw Bookmark
-  if (showStatusBarTextLane && isPageBookmarked) {
+  if (showBookmark) {
     const int bookmarkGap = leftClusterWidth > 0 ? bookmarkStatusIconGap : 0;
     const int bookmarkX = leftClusterX + leftClusterWidth + bookmarkGap;
-    const int bookmarkY = textY + 5;
+    const int bookmarkY =
+        textY + (fontId == SMALL_FONT_ID ? 5 : statusBarIconOffset(renderer, fontId, bookmarkStatusIconHeight, 5));
     drawBookmarkStatusIcon(renderer, bookmarkX, bookmarkY);
     leftClusterWidth += bookmarkStatusIconWidth + bookmarkGap;
   }
 
   // Draw Title
-  if (title != nullptr && title[0] != '\0') {
+  if (showTitle) {
     textY -= textYOffset;
     // Use the cluster edges, not just viewable insets: rounded corners can move them inward.
     const int statusTextLeftX = metrics.statusBarHorizontalMargin + orientedMarginLeft;
@@ -1025,7 +1033,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       const int centeredTitleWidth =
           statusTextRightX - statusTextLeftX - 2 * std::max(leftTitleMargin, rightTitleMargin);
       std::string truncatedTitle;
-      int titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title);
+      int titleWidth = renderer.getTextWidth(fontId, title);
       int titleX;
 
       // Keep short titles screen-centered; long titles use the gap between the clusters.
@@ -1033,15 +1041,15 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
         titleX = statusTextLeftX + std::max(leftTitleMargin, rightTitleMargin) + (centeredTitleWidth - titleWidth) / 2;
       } else {
         if (titleWidth > titleAvailableWidth) {
-          truncatedTitle = renderer.truncatedText(SMALL_FONT_ID, title, titleAvailableWidth);
+          truncatedTitle = renderer.truncatedText(fontId, title, titleAvailableWidth);
           title = truncatedTitle.c_str();
-          titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title);
+          titleWidth = renderer.getTextWidth(fontId, title);
         }
         if (titleWidth > titleAvailableWidth) return;
         titleX = titleMinX + (titleAvailableWidth - titleWidth) / 2;
       }
 
-      renderer.drawText(SMALL_FONT_ID, titleX, textY, title);
+      renderer.drawText(fontId, titleX, textY, title);
     }
   }
 }

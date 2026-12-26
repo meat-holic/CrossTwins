@@ -1067,6 +1067,41 @@ int SdCardFont::prewarm(const char* utf8Text, uint8_t styleMask, bool metadataOn
   return prewarm(&singleTextGetter, utf8Text, 1, styleMask, metadataOnly, loadKernLig, accumulate);
 }
 
+bool SdCardFont::prepareUiText(const std::span<const char* const> texts, const bool requireCoverage) {
+  if (!loaded_ || corruptGlyphsLogged_) return false;
+  const auto& regular = styleData(0);
+  if (requireCoverage) {
+    for (const char* text : texts) {
+      auto* cursor = reinterpret_cast<const uint8_t*>(text);
+      while (cursor && *cursor) {
+        if (findGlobalGlyphIndex(regular, utf8NextCodepoint(&cursor)) < 0) return false;
+      }
+    }
+  }
+
+  const auto ready = [&] {
+    if (corruptGlyphsLogged_ || regular.epdFont.data != &regular.miniData || regular.miniMetadataOnly) return false;
+    for (const char* text : texts) {
+      auto* cursor = reinterpret_cast<const uint8_t*>(text);
+      while (cursor && *cursor) {
+        const uint32_t cp = utf8NextCodepoint(&cursor);
+        const EpdUnicodeInterval* begin = regular.miniIntervals;
+        const auto* end = begin + regular.miniIntervalCount;
+        const auto* interval = std::lower_bound(
+            begin, end, cp, [](const EpdUnicodeInterval& range, uint32_t value) { return range.last < value; });
+        if ((interval == end || interval->first > cp) && findGlobalGlyphIndex(regular, cp) >= 0) return false;
+      }
+    }
+    return true;
+  };
+  if (ready()) return true;
+  const auto getText = [](const void* ctx, uint32_t index) { return static_cast<const char* const*>(ctx)[index]; };
+  if (prewarm(getText, texts.data(), texts.size(), 1, false, false, false) >= 0 && ready()) return true;
+  // An incomplete optional batch must not leave its arena competing with the normal UI font.
+  if (requireCoverage) releaseResidentCaches();
+  return false;
+}
+
 int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, uint8_t styleMask, bool metadataOnly,
                         bool loadKernLig, bool accumulate) {
   if (!loaded_ || getter == nullptr) return -1;

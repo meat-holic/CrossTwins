@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -48,6 +49,7 @@ class SdCardFontSystem {
   /// RenderLock after startup.
   bool applyUiFont(GfxRenderer& renderer, const char* name);
   const char* activeUiFontName() const;
+  int statusBarFontId(GfxRenderer& renderer, std::span<const char* const> texts) const;
 #if CROSSPOINT_VECTOR_FONTS
   bool uiTtfFailed() const { return uiTtfFailed_.load(std::memory_order_relaxed); }
   void recoverUiFont(GfxRenderer& renderer);
