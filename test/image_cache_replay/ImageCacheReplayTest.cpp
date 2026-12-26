@@ -1,8 +1,7 @@
-#include "Epub/converters/DirectPixelWriter.h"
-
 #include <iterator>
 #include <utility>
 
+#include "Epub/converters/DirectPixelWriter.h"
 #include "Epub/converters/JpegToFramebufferConverter.h"
 #include "Epub/converters/PngToFramebufferConverter.h"
 #include "ImageTest.h"
@@ -213,7 +212,6 @@ TEST_F(ImageCacheReplayTest, StreamedReadsEndOnFramebufferByteBoundaries) {
   }
 }
 }  // namespace
-
 
 void GfxRenderer::drawPixel(int x, int y, bool black) {
   DirectPixelWriter writer;

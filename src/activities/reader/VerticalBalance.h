@@ -6,9 +6,9 @@ struct VerticalBalanceOffsets {
 };
 
 constexpr VerticalBalanceOffsets calculateVerticalBalanceOffsets(const int viewportHeight, const int lineAdvance,
-                                                                  const int lineContentHeight,
-                                                                  const int conservativeContentBottom,
-                                                                  const bool enabled = true) {
+                                                                 const int lineContentHeight,
+                                                                 const int conservativeContentBottom,
+                                                                 const bool enabled = true) {
   if (viewportHeight <= 0 || lineAdvance <= 0 || lineContentHeight <= 0 || viewportHeight < lineContentHeight) {
     return {};
   }

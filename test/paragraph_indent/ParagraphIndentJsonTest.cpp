@@ -63,8 +63,8 @@ TEST(ParagraphIndentJson, RetainsCurrentSelectionsAndRepairsCompatibilityKeyOnce
 TEST(ParagraphIndentJson, BadCurrentKeyFallsBackToSavedWidth) {
   JsonDocument doc;
   for (const auto* invalid : {"null", "true", "1.5", "\"2\"", "{}", "[]", "-1", "7", "255", "256"}) {
-    ASSERT_FALSE(deserializeJson(doc, std::string("{\"paragraphIndentSpaces\":4,\"paragraphIndentation\":") +
-                                          invalid + "}"));
+    ASSERT_FALSE(
+        deserializeJson(doc, std::string("{\"paragraphIndentSpaces\":4,\"paragraphIndentation\":") + invalid + "}"));
     uint8_t option = PARAGRAPH_INDENT_OPTION_OFF;
     EXPECT_TRUE(paragraph_indent::readJson(doc.as<JsonVariantConst>(), option, false));
     EXPECT_EQ(option, PARAGRAPH_INDENT_OPTION_FOUR);
@@ -116,8 +116,7 @@ TEST(ParagraphIndentJson, WebApiPreservesBothContracts) {
     EXPECT_TRUE(request["category"].isNull());
 
     uint8_t option = PARAGRAPH_INDENT_OPTION_TWO;
-    ASSERT_FALSE(deserializeJson(request, "{\"paragraphIndentSpaces\":" + std::to_string(index ? index - 1 : 0) +
-                                              "}"));
+    ASSERT_FALSE(deserializeJson(request, "{\"paragraphIndentSpaces\":" + std::to_string(index ? index - 1 : 0) + "}"));
     EXPECT_TRUE(paragraph_indent::readWebRequest(request.as<JsonVariantConst>(), option));
     EXPECT_EQ(option, index ? index : PARAGRAPH_INDENT_OPTION_ZERO);
     for (const auto* legacy : {"", ",\"paragraphIndentSpaces\":5", ",\"paragraphIndentSpaces\":\"5\""}) {
@@ -134,16 +133,16 @@ TEST(ParagraphIndentJson, InvalidOrUnrelatedWebRequestsDoNotOverwriteSetting) {
   uint8_t option = PARAGRAPH_INDENT_OPTION_FOUR;
   EXPECT_FALSE(paragraph_indent::readWebRequest(request.as<JsonVariantConst>(), option));
   EXPECT_EQ(option, PARAGRAPH_INDENT_OPTION_FOUR);
-  for (const auto* invalid : {"null", "true", "1.5", "\"2\"", "{}", "[]", "-1", "7", "255", "256",
-                              "18446744073709551615"}) {
-    ASSERT_FALSE(deserializeJson(request, std::string("{\"paragraphIndentation\":") + invalid +
-                                              ",\"paragraphIndentSpaces\":" + invalid + "}"));
+  for (const auto* invalid :
+       {"null", "true", "1.5", "\"2\"", "{}", "[]", "-1", "7", "255", "256", "18446744073709551615"}) {
+    ASSERT_FALSE(deserializeJson(
+        request, std::string("{\"paragraphIndentation\":") + invalid + ",\"paragraphIndentSpaces\":" + invalid + "}"));
     option = PARAGRAPH_INDENT_OPTION_FOUR;
     EXPECT_FALSE(paragraph_indent::readWebRequest(request.as<JsonVariantConst>(), option));
     EXPECT_EQ(option, PARAGRAPH_INDENT_OPTION_FOUR);
 
-    ASSERT_FALSE(deserializeJson(request, std::string("{\"paragraphIndentation\":") + invalid +
-                                              ",\"paragraphIndentSpaces\":2}"));
+    ASSERT_FALSE(deserializeJson(
+        request, std::string("{\"paragraphIndentation\":") + invalid + ",\"paragraphIndentSpaces\":2}"));
     EXPECT_TRUE(paragraph_indent::readWebRequest(request.as<JsonVariantConst>(), option));
     EXPECT_EQ(option, PARAGRAPH_INDENT_OPTION_TWO);
   }

@@ -348,8 +348,9 @@ int pngDrawCallback(PNGDRAW* pDraw) {
 
 #if CROSSPOINT_ACCELERATED_IMAGES
   if (ctx->batchRows != 0 && !sameBatchTarget(ctx->batchPixels, pw)) ctx->flushBatch();
-  const bool batch = !ctx->atkinson1BitDitherer && ctx->levelRows.data() && canBatchPortrait(*ctx, pw) && !pDraw->iHasAlpha &&
-                     pDraw->iPixelType != PNG_PIXEL_GRAY_ALPHA && pDraw->iPixelType != PNG_PIXEL_TRUECOLOR_ALPHA;
+  const bool batch = !ctx->atkinson1BitDitherer && ctx->levelRows.data() && canBatchPortrait(*ctx, pw) &&
+                     !pDraw->iHasAlpha && pDraw->iPixelType != PNG_PIXEL_GRAY_ALPHA &&
+                     pDraw->iPixelType != PNG_PIXEL_TRUECOLOR_ALPHA;
   if (!batch) ctx->flushBatch();
   GrayRowLayout grayLayout = GrayRowLayout::Source;
 
@@ -365,8 +366,8 @@ int pngDrawCallback(PNGDRAW* pDraw) {
   if (!converted) {
 #endif
     png_render::convertLineToGray(pDraw->pPixels, ctx->grayLineBuffer, srcWidth,
-                                static_cast<png_render::PixelType>(pDraw->iPixelType), pDraw->iBpp, pDraw->pPalette,
-                                pDraw->iHasAlpha != 0, transparentColor, ctx->alphaLineBuffer);
+                                  static_cast<png_render::PixelType>(pDraw->iPixelType), pDraw->iBpp, pDraw->pPalette,
+                                  pDraw->iHasAlpha != 0, transparentColor, ctx->alphaLineBuffer);
 #if CROSSPOINT_ACCELERATED_IMAGES
   }
 #endif

@@ -50,8 +50,7 @@ inline void forEachGuidelineSegmentRange(const int width, const uint8_t pattern,
 
 template <typename Visitor>
 inline void forEachGuidelineSegment(const int width, const uint8_t pattern, Visitor&& visit) {
-  forEachGuidelineSegmentRange(width, pattern, 0, width,
-                               [&](const int offset, const int length, const int thickness) {
-                                 visit(offset, length, thickness);
-                               });
+  forEachGuidelineSegmentRange(width, pattern, 0, width, [&](const int offset, const int length, const int thickness) {
+    visit(offset, length, thickness);
+  });
 }

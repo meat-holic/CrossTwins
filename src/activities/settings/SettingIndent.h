@@ -9,8 +9,7 @@ inline size_t indentedSettingLabelSize(const char* label, const uint8_t depth) {
   return label ? static_cast<size_t>(depth) * 2 + std::strlen(label) + 1 : 1;
 }
 
-inline void copyIndentedSettingLabel(char* destination, const size_t capacity, const char* label,
-                                     const uint8_t depth) {
+inline void copyIndentedSettingLabel(char* destination, const size_t capacity, const char* label, const uint8_t depth) {
   if (!destination || capacity == 0) return;
   destination[0] = '\0';
   if (!label) return;

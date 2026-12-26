@@ -570,11 +570,11 @@ void HomeActivity::loop() {
                                               windows31Layout.recentBody.x + windows31Layout.recentBody.width,
                                               windows31Layout.recentRowStep)
       : minimalTheme   ? mappedInput.rowTouch(
-                             touchedBook, minimalLayout.recent.y, std::max(1, minimalLayout.recent.height), recentCount,
-                             minimalLayout.recent.x, minimalLayout.recent.width, std::max(1, minimalLayout.recent.height))
-                       : mappedInput.colTouch(touchedBook, content.x + metrics.contentSidePadding, coverColumnWidth,
-                                              recentCount, metrics.homeTopPadding,
-                                              metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
+                           touchedBook, minimalLayout.recent.y, std::max(1, minimalLayout.recent.height), recentCount,
+                           minimalLayout.recent.x, minimalLayout.recent.width, std::max(1, minimalLayout.recent.height))
+                     : mappedInput.colTouch(touchedBook, content.x + metrics.contentSidePadding, coverColumnWidth,
+                                            recentCount, metrics.homeTopPadding,
+                                            metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
   if (coverTouch != MappedInputManager::RowTouch::None) {
     // No touch-down highlight: repainting it cost a full panel refresh before
     // the tap's own. The tap selects and activates in one refresh.
@@ -588,7 +588,7 @@ void HomeActivity::loop() {
 
   const int menuTop = dosTheme         ? dosLayout.menuRowsTop
                       : windows31Theme ? windows31Layout.programBody.y
-                      : minimalTheme ? minimalLayout.menu.y
+                      : minimalTheme   ? minimalLayout.menu.y
                                      : metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset;
   int menuRow = -1;
   // Row height from the theme, not the metrics table: RoundedRaff draws
@@ -797,7 +797,7 @@ void HomeActivity::render(RenderLock&&) {
       dosTheme         ? dosLayout.menu
       : windows31Theme ? Rect{windows31Layout.programWindow.x, windows31Layout.programWindow.y,
                               windows31Layout.programWindow.width, windows31Layout.programWindow.height}
-      : minimalTheme ? minimalLayout.menu
+      : minimalTheme   ? minimalLayout.menu
                      : Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset,
                             content.width,
                             pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +

@@ -16,9 +16,9 @@ class BookMetadataCache {
                                    char* chapterTitle, const size_t chapterTitleCapacity) {
     HalFile file;
     if (!Storage.openFileForRead("BMC", cachePath + "/book.bin", file)) return false;
-    const bool loaded = epub::readBookBinProgressSnapshot(file, BOOK_CACHE_VERSION, /*compatibleVersion=*/10,
-                                                          spineIndex, page, totalPages, includeChapter, percent,
-                                                          chapterTitle, chapterTitleCapacity);
+    const bool loaded =
+        epub::readBookBinProgressSnapshot(file, BOOK_CACHE_VERSION, /*compatibleVersion=*/10, spineIndex, page,
+                                          totalPages, includeChapter, percent, chapterTitle, chapterTitleCapacity);
     lastBookBinBytesRead = file.bytesRead;
     lastBookBinReadCalls = file.readCalls;
     return loaded;

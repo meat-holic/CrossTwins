@@ -553,8 +553,8 @@ bool BookMetadataCache::loadProgressSnapshot(const std::string& cachePath, const
   HalFile progressFile;
   if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, progressFile)) return false;
   // Version 11 changes TOC title text only; v10 records can still supply a home snapshot.
-  return epub::readBookBinProgressSnapshot(progressFile, BOOK_CACHE_VERSION, /*compatibleVersion=*/10, spineIndex,
-                                           page, totalPages, includeChapter, percent, chapterTitle, chapterTitleCapacity);
+  return epub::readBookBinProgressSnapshot(progressFile, BOOK_CACHE_VERSION, /*compatibleVersion=*/10, spineIndex, page,
+                                           totalPages, includeChapter, percent, chapterTitle, chapterTitleCapacity);
 }
 
 uint32_t BookMetadataCache::getCumulativeSize(const int index) const {

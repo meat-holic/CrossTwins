@@ -177,7 +177,7 @@ bool readCache(GfxRenderer& renderer, const Region& region, const Header& expect
   return !invalidPayload;
 }
 
-void clearRegion(GfxRenderer& renderer, const Rect& area) {
+void clearRegion(const GfxRenderer& renderer, const Rect& area) {
   const auto clip = renderer.getClipRect();
   renderer.setClipRect(area.x, area.y, area.width, area.height);
   renderer.fillRect(area.x, area.y, area.width, area.height, false);
