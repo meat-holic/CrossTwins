@@ -8,6 +8,7 @@
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "components/UiAppHost.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 
 // Shared slider-dialog popup, drawn over the current screen (no clear) via
@@ -35,11 +36,50 @@ struct UiSliderDialogSpec {
   // Step hints for button boards (small step, large step); skipped on touch.
   const char* hintLine1 = nullptr;
   const char* hintLine2 = nullptr;
+  const char* hintLine3 = nullptr;
+  windows31_ui::ChromeStyle chromeStyle = windows31_ui::ChromeStyle::ThemeDefault;
 };
 
-inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::GfxRendererTarget& uiTarget,
-                                    const MappedInputManager& mappedInput, const UiSliderDialogSpec& spec) {
+// Used only by the serialized UI renderer. Share the scratch props instead of
+// keeping another StyleSet resident for each popup or putting it on the stack.
+inline freeink::ui::OptionDialogProps& sliderDialogChrome(const UiAppHost::UiScreen& screen, const char* title,
+                                                          const char* readout) {
   namespace fui = freeink::ui;
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto& theme = screen.theme();
+  static fui::OptionDialogProps props;
+  props.title = title;
+  props.headline = readout;
+  props.options = nullptr;
+  props.optionCount = 0;
+  props.contentHeight = 0;
+  props.inputMask = fui::InputTouch;
+  props.titleText = theme.smallText;
+  props.titleText.bold = true;
+  props.titleText.align = fui::TextAlign::Center;
+  props.headlineText = theme.titleText;
+  props.headlineText.bold = true;
+  props.headlineText.align = fui::TextAlign::Center;
+  const int16_t innerPadding = static_cast<int16_t>(metrics.optionPopupInnerPadding);
+  props.padding = {innerPadding, innerPadding, innerPadding, innerPadding};
+  props.gap = static_cast<int16_t>(metrics.optionPopupItemSpacing);
+  props.styles = fui::defaultPopupStyles();
+  props.styles.normal.border = fui::Paint::solid(fui::Color::Black);
+  props.styles.normal.borderWidth = static_cast<uint8_t>(metrics.popupFrameThickness);
+  props.styles.normal.radius = static_cast<uint8_t>(metrics.popupCornerRadius);
+  props.styles.selected = props.styles.normal;
+  props.styles.focused = props.styles.normal;
+  props.styles.active = props.styles.normal;
+  props.styles.disabled = props.styles.normal;
+  props.buttonStyles = fui::StyleSet{};
+  return props;
+}
+
+inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::GfxRendererTarget& uiTarget,
+                                    const MappedInputManager& mappedInput, const UiSliderDialogSpec& spec,
+                                    GfxRenderer* renderer = nullptr) {
+  namespace fui = freeink::ui;
+  const bool windows31 = spec.chromeStyle == windows31_ui::ChromeStyle::Windows31 && renderer != nullptr;
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto& theme = screen.theme();
 
@@ -54,14 +94,14 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
   const int16_t bandHeight = touch ? 56 : 24;
   const int16_t capLh = screen.target().lineHeight(theme.smallText.font);
   const int16_t sliderH = static_cast<int16_t>(capLh + theme.spaceMd + bandHeight);
-  const int16_t hintsH = touch ? 0 : static_cast<int16_t>(capLh * 2 + theme.spaceSm + theme.spaceMd);
+  const int16_t hintsH = touch ? 0
+                               : static_cast<int16_t>(capLh * 2 + theme.spaceSm + theme.spaceMd +
+                                                      (spec.hintLine3 ? capLh + theme.spaceSm : 0));
 
   // Dialog chrome and slots, styled exactly like OptionPopup: bordered popup
   // panel per theme frame metrics, body-font caption, [-] [+] [Confirm] as
   // one bottom row of dialog buttons ("-"/"+" fire stepAction with -/+1, so
-  // the slider itself stays a bare capsule). Static because the props embed
-  // StyleSets, well past the 256-byte local stack budget; every field is
-  // reassigned each build.
+  // the slider itself stays a bare capsule).
   fui::DialogOption options[3];
   options[0].label = "-";
   options[0].action = spec.stepAction;
@@ -72,31 +112,10 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
   options[2].label = tr(STR_CONFIRM);
   options[2].action = spec.okAction;
 
-  static fui::OptionDialogProps props;
-  props.title = spec.title;
-  props.headline = spec.readout;
+  auto& props = sliderDialogChrome(screen, windows31 ? nullptr : spec.title, spec.readout);
   props.options = touch ? options : nullptr;
   props.optionCount = touch ? 3 : 0;
-  props.inputMask = fui::InputTouch;
-  props.titleText = theme.smallText;
-  props.titleText.bold = true;
-  props.titleText.align = fui::TextAlign::Center;
-  props.headlineText = theme.titleText;
-  props.headlineText.bold = true;
-  props.headlineText.align = fui::TextAlign::Center;
   props.buttonText = theme.bodyText;
-  const int16_t innerPadding = static_cast<int16_t>(metrics.optionPopupInnerPadding);
-  props.padding = fui::Insets{innerPadding, innerPadding, innerPadding, innerPadding};
-  props.gap = static_cast<int16_t>(metrics.optionPopupItemSpacing);
-  // defaultPopupStyles() has no border, so opt in using the per-theme frame metrics.
-  props.styles = fui::defaultPopupStyles();
-  props.styles.normal.border = fui::Paint::solid(fui::Color::Black);
-  props.styles.normal.borderWidth = static_cast<uint8_t>(metrics.popupFrameThickness);
-  props.styles.normal.radius = static_cast<uint8_t>(metrics.popupCornerRadius);
-  props.styles.selected = props.styles.normal;
-  props.styles.focused = props.styles.normal;
-  props.styles.active = props.styles.normal;
-  props.styles.disabled = props.styles.normal;
   props.buttonHeight =
       fui::clampI16(screen.target().lineHeight(theme.bodyText.font) + metrics.optionPopupSelectionVPadding * 2);
   // Square -/+ buttons; Confirm flexes into the remaining row width so its
@@ -107,19 +126,45 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
   // Reserve the slider band (and hint lines) as the dialog's content band;
   // optionDialog returns its rect. Same width rule as OptionPopup.
   props.contentHeight = static_cast<int16_t>(sliderH + hintsH);
-  const fui::Rect screenRect = screen.frame().screen();
+  fui::Rect screenRect = screen.frame().screen();
+  if (windows31) {
+    const Rect safe = UITheme::getInstance().getScreenSafeArea(*renderer, true, false);
+    screenRect =
+        fui::Rect{fui::clampI16(safe.x), fui::clampI16(safe.y), fui::clampI16(safe.width), fui::clampI16(safe.height)};
+  }
   const int16_t width = fui::clampI16(
       std::min<int>(screenRect.width * 3 / 4, screenRect.width - metrics.optionPopupDialogSideMargin * 2));
+  const int16_t dialogWidth = windows31 ? std::max<int16_t>(0, width - 6) : width;
   // Measured height minus one spaceMd: texts anchor to the top and the band/
   // buttons to the bottom, so the trim comes out of the air between the
   // readout and the slider band (which already carries its endpoints line).
+  const int16_t titleBarHeight = windows31 ? fui::clampI16(Windows31Theme::windowTitleBarHeight(*renderer)) : 0;
+  const int16_t frameExtraHeight = windows31 ? titleBarHeight + 7 : 0;
+  const int16_t maxDialogHeight = std::max<int16_t>(0, screenRect.height - frameExtraHeight);
   const int16_t height =
-      fui::clampI16(fui::optionDialogHeight(screen.target(), props, width) - theme.spaceMd, 0, screenRect.height);
-  const fui::Rect dialog = fui::centeredRect(screenRect, fui::Size{width, height});
+      fui::clampI16(fui::optionDialogHeight(screen.target(), props, dialogWidth) - theme.spaceMd, 0, maxDialogHeight);
+  const fui::Rect popup = fui::centeredRect(screenRect, fui::Size{width, fui::clampI16(height + frameExtraHeight)});
+  fui::Rect dialog = popup;
+  if (windows31) {
+    const Rect outer{popup.x, popup.y, popup.width, popup.height};
+    Windows31Theme::drawWindowFrame(*renderer, outer, spec.title, true);
+    const Rect body = Windows31Theme::windowBodyRect(outer, titleBarHeight);
+    dialog =
+        fui::Rect{fui::clampI16(body.x), fui::clampI16(body.y), fui::clampI16(body.width), fui::clampI16(body.height)};
+    props.styles = fui::defaultPopupStyles();
+    props.styles.normal.border = fui::Paint::none();
+    props.styles.normal.borderWidth = 0;
+    props.styles.normal.radius = 0;
+    props.styles.selected = props.styles.normal;
+    props.styles.focused = props.styles.normal;
+    props.styles.active = props.styles.normal;
+    props.styles.disabled = props.styles.normal;
+    props.buttonStyles = fui::defaultKeyStyles();
+  }
   // Chrome guard first, controls after: routing scans newest-first, so the
   // buttons and slider win inside the dialog and the guard absorbs the rest —
   // same pattern as OptionPopup.
-  screen.frame().hit(dialog, spec.chromeAction, 0, fui::InputTouch);
+  screen.frame().hit(popup, spec.chromeAction, 0, fui::InputTouch);
   const fui::Rect band = fui::optionDialog(screen.frame(), dialog, props);
 
   if (!touch) {
@@ -133,6 +178,11 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
     if (spec.hintLine2) {
       screen.target().text(fui::Rect{band.x, static_cast<int16_t>(hintY + capLh + theme.spaceSm), band.width, capLh},
                            spec.hintLine2, hint);
+    }
+    if (spec.hintLine3) {
+      screen.target().text(
+          fui::Rect{band.x, static_cast<int16_t>(hintY + (capLh + theme.spaceSm) * 2), band.width, capLh},
+          spec.hintLine3, hint);
     }
   }
 
@@ -151,7 +201,7 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
   capsule.value = spec.value;
   capsule.max = spec.max;
   capsule.action = spec.sliderAction;
-  capsule.radius = theme.capsuleRadius;
+  capsule.radius = windows31 ? 0 : theme.capsuleRadius;
   fui::capsuleSlider(screen.frame(),
                      fui::Rect{band.x, static_cast<int16_t>(band.y + capLh + theme.spaceMd), band.width, bandHeight},
                      capsule);

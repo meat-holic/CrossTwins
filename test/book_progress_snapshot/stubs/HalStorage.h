@@ -15,6 +15,11 @@ class HalFile {
 
   uint64_t fileSize64() const { return bytes.size(); }
 
+  bool close() {
+    open = false;
+    return true;
+  }
+
   bool seek64(const uint64_t offset) {
     if (!open || offset > bytes.size()) return false;
     position = static_cast<size_t>(offset);
@@ -57,6 +62,8 @@ class HalStorage {
     file.open = true;
     return true;
   }
+
+  bool exists(const char* path) const { return files.contains(path); }
 
   void put(const std::string& path, std::vector<uint8_t> contents) { files[path] = std::move(contents); }
   void setReadLimit(const std::string& path, const size_t limit) { readLimits[path] = limit; }

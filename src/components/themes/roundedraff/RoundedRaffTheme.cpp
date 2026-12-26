@@ -48,10 +48,8 @@ int coverWidth = 0;
 
 void RoundedRaffTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
                                   const bool backButton) const {
-  // Home screen header is custom-rendered in drawRecentBookCover.
-  if (title == nullptr) {
-    return;
-  }
+  // Keep the status indicators on Home as well as titled screens. The
+  // RoundedRaff cover and menu still own only the area below this band.
   BaseTheme::drawHeader(renderer, rect, title, subtitle, backButton);
 }
 
@@ -150,7 +148,8 @@ void RoundedRaffTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int butt
   (void)rowIcon;
 }
 
-void RoundedRaffTheme::drawButtonMenuWithStyle(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
+void RoundedRaffTheme::drawButtonMenuWithStyle(const GfxRenderer& renderer, Rect rect, int buttonCount,
+                                               int selectedIndex,
                                                const std::function<std::string(int index)>& buttonLabel,
                                                const home_menu::Alignment alignment,
                                                const home_menu::Appearance appearance) const {
@@ -170,7 +169,7 @@ void RoundedRaffTheme::drawButtonMenuWithStyle(GfxRenderer& renderer, Rect rect,
   drawScrollBar(renderer, rect, buttonCount, pageStartIndex, pageItems);
 }
 
-void RoundedRaffTheme::drawButtonMenuRowWithStyle(GfxRenderer& renderer, const Rect rect, const int index,
+void RoundedRaffTheme::drawButtonMenuRowWithStyle(const GfxRenderer& renderer, const Rect rect, const int index,
                                                   const int pageStartIndex, const bool selected, const char* label,
                                                   const home_menu::Alignment alignment,
                                                   const home_menu::Appearance appearance) const {
@@ -190,7 +189,12 @@ void RoundedRaffTheme::drawButtonMenuRowWithStyle(GfxRenderer& renderer, const R
   if (appearance == home_menu::Appearance::ROUNDED_CARDS) {
     renderer.fillRoundedRect(rowX, rowY, rowWidth, rowHeight, kMenuRadius, selected ? Color::Black : Color::White);
   } else {
-    renderer.fillRect(rowX, rowY, rowWidth, rowHeight, selected);
+    // Text chips retain their white base, including the rounded selection corners.
+    // Repainting the whole chip restores the same pixels on partial selection moves.
+    renderer.fillRect(rowX, rowY, rowWidth, rowHeight, false);
+    if (selected) {
+      renderer.fillRoundedRect(rowX, rowY, rowWidth, rowHeight, 12, Color::Black);
+    }
   }
 
   const int textLineHeight = renderer.getLineHeight(kTitleFontId);
@@ -219,7 +223,7 @@ void RoundedRaffTheme::drawTextField(const GfxRenderer& renderer, Rect rect, con
 
 void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                        const char* btn4) const {
-  if (gpio.hasTouch()) {
+  if (buttonHintsHidden()) {
     return;
   }
 

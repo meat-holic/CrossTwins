@@ -20,6 +20,12 @@ TEST(ReflowableBookExtension, IncludesTextFormatsAndExcludesImageBooks) {
   }
 }
 
+TEST(ImageExtension, AcceptsCaseInsensitiveBmpAndPngSuffixes) {
+  EXPECT_TRUE(FsHelpers::hasBmpExtension("/images/background.BMP"sv));
+  EXPECT_TRUE(FsHelpers::hasPngExtension("/images/background.PnG"sv));
+  EXPECT_FALSE(FsHelpers::hasPngExtension("/images/background.png.bak"sv));
+}
+
 TEST(IsSafePathComponent, AcceptsNamesWithRepeatedDots) {
   EXPECT_TRUE(FsHelpers::isSafePathComponent("volume..2.epub"sv));
   EXPECT_TRUE(FsHelpers::isSafePathComponent("notes...txt"sv));

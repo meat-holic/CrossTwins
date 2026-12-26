@@ -95,7 +95,13 @@ void UiTabListActivity::syncTabListViewport(UiScreen& screen, fui::ListProps& pr
   syncListViewport(screen, props, 1);
 }
 
-void UiTabListActivity::buildTabBar(UiScreen& screen) {
+void UiTabListActivity::buildTabBar(UiScreen& screen) { buildTabBarWithBounds(screen, nullptr); }
+
+void UiTabListActivity::buildTabBar(UiScreen& screen, const fui::Rect& backgroundBounds) {
+  buildTabBarWithBounds(screen, &backgroundBounds);
+}
+
+void UiTabListActivity::buildTabBarWithBounds(UiScreen& screen, const fui::Rect* backgroundBounds) {
   const auto& metrics = UITheme::getInstance().getMetrics();
 
   // Tabs. The selected pill dims to a dither when the selection is down in
@@ -183,9 +189,18 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   const fui::Rect frameRect = screen.frame().screen();
   const fui::Rect safeRect = screen.frame().safeRect();
   // The tab background reaches the display edges, but stops before the button labels.
-  const fui::Rect tabRect{static_cast<int16_t>(contentTabRect.x - safeRect.x), contentTabRect.y,
-                          static_cast<int16_t>(contentTabRect.width + frameRect.width - safeRect.width),
-                          contentTabRect.height};
+  fui::Rect tabRect{static_cast<int16_t>(contentTabRect.x - safeRect.x), contentTabRect.y,
+                    static_cast<int16_t>(contentTabRect.width + frameRect.width - safeRect.width),
+                    contentTabRect.height};
+  if (backgroundBounds) {
+    const int left = std::max<int>(tabRect.x, backgroundBounds->x);
+    const int top = std::max<int>(tabRect.y, backgroundBounds->y);
+    const int right = std::min<int>(tabRect.right(), backgroundBounds->right());
+    const int bottom = std::min<int>(tabRect.bottom(), backgroundBounds->bottom());
+    tabRect =
+        fui::Rect{static_cast<int16_t>(left), static_cast<int16_t>(top),
+                  static_cast<int16_t>(std::max(0, right - left)), static_cast<int16_t>(std::max(0, bottom - top))};
+  }
   // Focused band wash is the Lyra treatment; legacy RoundedRaff keeps the
   // band plain in both states.
   if (tabsFocused && !metrics.tabPillFullSlot) {
@@ -195,12 +210,41 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   // Draw the line below the tabs across the full background width.
   const auto divider = static_cast<int16_t>(std::max(1, metrics.headerUnderlineSize));
   const auto side = static_cast<int16_t>(metrics.contentSidePadding);
-  const fui::Rect slotsRect{static_cast<int16_t>(contentTabRect.x + side), tabRect.y,
-                            static_cast<int16_t>(contentTabRect.width - 2 * side),
-                            static_cast<int16_t>(tabRect.height - divider)};
+  fui::Rect slotsRect{static_cast<int16_t>(contentTabRect.x + side), tabRect.y,
+                      static_cast<int16_t>(contentTabRect.width - 2 * side),
+                      static_cast<int16_t>(tabRect.height - divider)};
+  if (backgroundBounds) {
+    const int left = std::max<int>(slotsRect.x, backgroundBounds->x);
+    const int top = std::max<int>(slotsRect.y, backgroundBounds->y);
+    const int right = std::min<int>(slotsRect.right(), backgroundBounds->right());
+    const int bottom = std::min<int>(slotsRect.bottom(), backgroundBounds->bottom());
+    slotsRect =
+        fui::Rect{static_cast<int16_t>(left), static_cast<int16_t>(top),
+                  static_cast<int16_t>(std::max(0, right - left)), static_cast<int16_t>(std::max(0, bottom - top))};
+    // ensureMinTouchRect applies a 12px edge snap against the whole screen.
+    // Keep bounded W31 slots outside that zone and disable size expansion so
+    // the SDK hit target stays within the framed panel without changing the
+    // default tab-bar path.
+    constexpr int SCREEN_EDGE_GUARD = 13;
+    const int safeLeft = frameRect.x + SCREEN_EDGE_GUARD;
+    const int safeTop = frameRect.y + SCREEN_EDGE_GUARD;
+    const int safeRight = frameRect.right() - SCREEN_EDGE_GUARD;
+    const int safeBottom = frameRect.bottom() - SCREEN_EDGE_GUARD;
+    const int boundedLeft = std::max<int>(slotsRect.x, safeLeft);
+    const int boundedTop = std::max<int>(slotsRect.y, safeTop);
+    const int boundedRight = std::min<int>(slotsRect.right(), safeRight);
+    const int boundedBottom = std::min<int>(slotsRect.bottom(), safeBottom);
+    slotsRect = fui::Rect{static_cast<int16_t>(boundedLeft), static_cast<int16_t>(boundedTop),
+                          static_cast<int16_t>(std::max(0, boundedRight - boundedLeft)),
+                          static_cast<int16_t>(std::max(0, boundedBottom - boundedTop))};
+    tabProps.minTouchSize = 0;
+    if (slotsRect.empty() || slotsRect.width < count) tabProps.action = fui::NO_ACTION;
+  }
   tabProps.divider = false;
   fui::tabBar(screen.frame(), slotsRect, tabProps);
-  screen.target().fill(fui::Rect{tabRect.x, static_cast<int16_t>(tabRect.bottom() - divider), tabRect.width, divider},
-                       fui::Paint::solid(fui::Color::Black));
+  if (tabRect.width > 0 && tabRect.height >= divider) {
+    screen.target().fill(fui::Rect{tabRect.x, static_cast<int16_t>(tabRect.bottom() - divider), tabRect.width, divider},
+                         fui::Paint::solid(fui::Color::Black));
+  }
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 }

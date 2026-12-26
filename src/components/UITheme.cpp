@@ -1,5 +1,6 @@
 #include "UITheme.h"
 
+#include <BoardConfig.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
@@ -19,6 +20,7 @@
 #include "components/themes/lyra/LyraTheme.h"
 #include "components/themes/minimal/MinimalTheme.h"
 #include "components/themes/roundedraff/RoundedRaffTheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 
 UITheme UITheme::instance;
 
@@ -46,7 +48,9 @@ bool UITheme::usesSingleLyraHome() {
 void UITheme::drawCoverGridHome(CoverGridHomeUi& home) { home.renderUi(); }
 
 void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
-  if (type == CrossPointSettings::COVER_GRID && !supportsCoverGrid()) type = CrossPointSettings::LYRA;
+  if (type == CrossPointSettings::ROUNDEDRAFF || (type == CrossPointSettings::COVER_GRID && !supportsCoverGrid())) {
+    type = CrossPointSettings::LYRA;
+  }
 
   switch (type) {
     case CrossPointSettings::UI_THEME::CLASSIC:
@@ -99,21 +103,33 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
       LOG_DBG("UI", "Using Minimal theme");
       break;
     }
+    case CrossPointSettings::UI_THEME::WINDOWS_31: {
+      auto theme = makeUniqueNoThrow<Windows31Theme>();
+      if (!theme) {
+        LOG_ERR("UI", "OOM: Windows 3.1 theme");
+        return;
+      }
+      currentTheme = std::move(theme);
+      currentMetrics = &Windows31Metrics::values;
+      LOG_DBG("UI", "Using Windows 3.1 theme");
+      break;
+    }
   }
   activeThemeType = type;
   metricsValid = false;
 }
 
 const ThemeMetrics& UITheme::getMetrics() const {
-  // hasTouch() can flip once touch init completes after static construction, so the
-  // cached copy is refreshed when the flag differs instead of copying the struct per call.
-  const bool touch = gpio.hasTouch();
-  if (!metricsValid || touch != metricsForTouch) {
+  // hasTouch() (inside buttonHintsHidden()) can flip once touch init completes after
+  // static construction, so the cached copy is refreshed when the flag differs
+  // instead of copying the struct per call.
+  const bool hintsHidden = BaseTheme::buttonHintsHidden();
+  if (!metricsValid || hintsHidden != metricsForHiddenHints) {
     adjustedMetrics = *currentMetrics;
-    if (touch) {
+    if (hintsHidden) {
       adjustedMetrics.buttonHintsHeight = 0;
     }
-    metricsForTouch = touch;
+    metricsForHiddenHints = hintsHidden;
     metricsValid = true;
   }
   return adjustedMetrics;
@@ -208,6 +224,20 @@ int UITheme::getProgressBarHeight() {
   const ThemeMetrics metrics = UITheme::getInstance().getMetrics();
   const auto sb = SETTINGS.statusBarSpec();
   return sb.showsProgressBar() ? (sb.progressBarHeightPx + metrics.progressBarMarginTop) : 0;
+}
+
+// Height the reader's status bar takes above the bottom inset. The EEGO A4 draws
+// its progress bar inside the inset (BaseTheme::drawStatusBar), so the bar takes none.
+int UITheme::getReaderStatusBarHeight() {
+  return getStatusBarHeight() - (BoardConfig::isEegoA4() ? getProgressBarHeight() : 0);
+}
+
+int UITheme::getStatusBarOffsetY(const GfxRenderer& renderer) {
+  const int drop = BoardConfig::ACTIVE.statusBarOffsetY;
+  if (drop == 0) return 0;
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  return std::min(drop, bottom - (BoardConfig::ACTIVE.viewableInsets.bottom - drop));
 }
 
 // Centered text implementation that takes the safe area into account

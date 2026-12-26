@@ -1,5 +1,6 @@
 #include "FileBrowserActivity.h"
 
+#include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -19,6 +20,7 @@
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 #include "util/BookmarkUtil.h"
@@ -29,10 +31,17 @@ namespace {
 constexpr unsigned long GO_HOME_MS = 1000;
 constexpr size_t NAME_BUFFER_SIZE = 500;
 
+Rect windows31FileBrowserFrame(const GfxRenderer& renderer) {
+  auto& theme = UITheme::getInstance();
+  const Rect safe = theme.getScreenSafeArea(renderer, true, false);
+  const Rect header = theme.getHeaderRect(renderer, true, false);
+  return Windows31Theme::screenWindowRect(renderer, header.y + header.height, safe.y + safe.height);
+}
+
 std::string getBookCachePath(const std::string& path) {
   const char* prefix = nullptr;
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    prefix = "epub_";
+    return Epub::findCachePath(path, "/.crosspoint");
   } else if (FsHelpers::hasXtcExtension(path)) {
     prefix = "xtc_";
   } else {
@@ -111,7 +120,8 @@ void FileBrowserActivity::loadFiles() {
 
     const std::string_view filename{name};
     if (mode == Mode::PickFirmware) return FsHelpers::checkFileExtension(filename, ".bin");
-    if (mode == Mode::PickBackgroundImage) return FsHelpers::checkFileExtension(filename, ".bmp");
+    if (mode == Mode::PickBackgroundImage)
+      return FsHelpers::hasBmpExtension(filename) || FsHelpers::hasPngExtension(filename);
     return FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
            FsHelpers::hasImageExtension(filename);
   };
@@ -155,11 +165,17 @@ void FileBrowserActivity::provideRow(void* ctx, const uint16_t index, fui::ListI
   const std::string& entry = self->files[index];
   formatFileName(entry, self->rowNameBuf, sizeof(self->rowNameBuf));
   item.label = self->rowNameBuf;
-  formatFileExtension(entry, self->rowExtBuf, sizeof(self->rowExtBuf));
-  if (self->rowExtBuf[0] != '\0') {
-    item.value = self->rowExtBuf;
+  // With extensions hidden the row has no value column, so the name gets the full width. A name that is only an
+  // extension (".epub", " .epub") keeps it, or the row would have no visible text.
+  if (SETTINGS.showFileExtensions || self->rowNameBuf[strspn(self->rowNameBuf, " ")] == '\0') {
+    formatFileExtension(entry, self->rowExtBuf, sizeof(self->rowExtBuf));
+    if (self->rowExtBuf[0] != '\0') {
+      item.value = self->rowExtBuf;
+    }
   }
-  item.icon = listIconFor(UITheme::getFileIcon(entry));
+  const UIIcon icon = UITheme::getFileIcon(entry);
+  item.icon = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31) ? Windows31Theme::iconBitmap(icon)
+                                                                                   : listIconFor(icon);
   item.actionValue = static_cast<int16_t>(index);
 }
 
@@ -359,17 +375,19 @@ void FileBrowserActivity::activateSelected() {
   // buildScreen() runs on the render task and reads basepath plus `files`
   // through the row provider; mutate only under the render lock.
   RenderLock lock(*this);
-  if (basepath.back() != '/') basepath += "/";
+  // A file open can fail and leave this screen up, so only a directory change edits basepath.
+  std::string dir = basepath;
+  if (dir.back() != '/') dir += "/";
 
   if (isDirectory) {
-    basepath += entry.substr(0, entry.length() - 1);
+    basepath = dir + entry.substr(0, entry.length() - 1);
     loadFiles();
     nav.selected = 0;
     nav.top = 0;
     lock.unlock();
     requestUpdate();
   } else {
-    const std::string fullPath = basepath + entry;
+    const std::string fullPath = dir + entry;
     lock.unlock();  // onSelectBook launches an activity; don't hold the lock across it
     onSelectBook(fullPath);
   }
@@ -381,10 +399,15 @@ void FileBrowserActivity::showEntryActions() {
     return;
   }
 
-  const bool isDirectory = files[nav.selected].back() == '/';
-  static constexpr StrId FILE_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE, StrId::STR_RENAME};
-  static constexpr StrId DIRECTORY_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE};
-  optionPopup.show(StrId::STR_FILENAME, isDirectory ? DIRECTORY_OPTIONS : FILE_OPTIONS, isDirectory ? 2 : 3, 0,
+  const std::string& entry = files[nav.selected];
+  const bool isDirectory = entry.back() == '/';
+  const int nameLength = static_cast<int>(isDirectory ? entry.size() - 1 : entry.size());
+  snprintf(fileNameBuffer.get(), NAME_BUFFER_SIZE, "%.*s", nameLength, entry.c_str());
+  utf8ComposeNfcInPlace(fileNameBuffer.get());
+
+  const char* fileActionOptions[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_RENAME)};
+  RenderLock lock(*this);
+  optionPopup.show("", fileNameBuffer.get(), fileActionOptions, isDirectory ? 2 : 3, /*currentIndex=*/0,
                    [this](const int index) {
                      if (index == 0) {
                        activateSelected();
@@ -394,6 +417,7 @@ void FileBrowserActivity::showEntryActions() {
                        startRename();
                      }
                    });
+  lock.unlock();
   requestUpdate();
 }
 
@@ -481,7 +505,10 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
   }
 
   const std::string oldCachePath = getBookCachePath(oldPath);
-  const std::string newCachePath = getBookCachePath(newPath);
+  // Key only: an old path-only cache for newPath belongs to a different book.
+  const std::string newCachePath = FsHelpers::hasReflowableBookExtension(newPath)
+                                       ? Epub::makeCachePath(newPath, "/.crosspoint", oldPath)
+                                       : getBookCachePath(newPath);
   const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath);
   const std::string oldBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(oldPath) : "";
   const std::string newBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(newPath) : "";
@@ -499,6 +526,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
     return;
   }
 
+  sleepImageChanged(newPath.c_str());
   RECENT_BOOKS.updatePath(oldPath, newPath, oldCachePath, newCachePath);
   if (APP_STATE.openEpubPath == oldPath) {
     APP_STATE.openEpubPath = newPath;
@@ -588,7 +616,11 @@ bool FileBrowserActivity::handleButtons() {
 }
 
 void FileBrowserActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault,
+          tr(STR_WIN31_FILE_MANAGER)))
+    return;
   UiListActivity::render(std::move(lock));
 }
 
@@ -602,9 +634,18 @@ std::string getFileExtension(const std::string& filename) {
 
 void FileBrowserActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
+  renderedListBody = Rect{};
   // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    const Rect frame = windows31FileBrowserFrame(renderer);
+    const Rect body = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
+    screen.setContentMarginFromScreen(fui::Insets{
+        static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
+        static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
+  } else {
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
+                                                  static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  }
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   // Full path band at the bottom: separator on top, left-truncated so the
@@ -652,6 +693,10 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   // Tap opens/navigates; long-press shows entry actions (physical buttons stay in loop()).
   props.inputMask = fui::InputTouch | fui::InputLongPress;
   props.valueInset = 8;  // air between the extension and the row edge
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    props.scrollIndicatorWidth = 6;
+    props.scrollIndicatorInset = 1;
+  }
   // Names use up to two small-font lines; shared list layout sizes each row.
   fui::TextStyle label = screen.theme().smallText;
   label.maxLines = 2;
@@ -672,6 +717,8 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
 #if FREEINK_CAP_TOUCH
   if (mode == Mode::Books) configureSwipeDelete(screen, props);
 #endif
+  const fui::Rect listBody = screen.body();
+  renderedListBody = Rect{listBody.x, listBody.y, listBody.width, listBody.height};
   screen.list(props);
 }
 
@@ -684,8 +731,19 @@ void FileBrowserActivity::drawChrome() {
           ? std::string(mode == Mode::PickFirmware ? tr(STR_SELECT_FIRMWARE_FILE) : tr(STR_SELECT_BACKGROUND_IMAGE))
           : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
-  // indicator; the rest of the screen renders through the app.
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());
+  // indicator; the Windows 3.1 window carries the file-manager title.
+  const char* title =
+      UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31) ? nullptr : folderName.c_str();
+  const Rect header = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)
+                          ? UITheme::getInstance().getHeaderRect(renderer, true, false)
+                          : Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight};
+  GUI.drawHeader(renderer, header, title);
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    const char* windowTitle = mode == Mode::PickFirmware          ? tr(STR_SELECT_FIRMWARE_FILE)
+                              : mode == Mode::PickBackgroundImage ? tr(STR_SELECT_BACKGROUND_IMAGE)
+                                                                  : tr(STR_WIN31_FILE_MANAGER);
+    Windows31Theme::drawWindowFrame(renderer, windows31FileBrowserFrame(renderer), windowTitle, true);
+  }
 }
 
 void FileBrowserActivity::drawFooter() {
@@ -695,9 +753,18 @@ void FileBrowserActivity::drawFooter() {
   const bool selectingPickerFile = mode != Mode::Books && !files.empty() && nav.selected >= 0 &&
                                    nav.selected < listCount() && files[nav.selected].back() != '/';
   const char* confirmLabel = files.empty() ? "" : (selectingPickerFile ? tr(STR_SELECT) : tr(STR_OPEN));
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    if (files.size() > static_cast<size_t>(std::max(1, nav.visibleRows))) {
+      Windows31Theme::drawScrollArrows(renderer, renderedListBody);
+    }
+  }
   const auto labels = mappedInput.mapLabels(backLabel, confirmLabel, files.empty() ? "" : tr(STR_DIR_UP),
                                             files.empty() ? "" : tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else {
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
 }
 
 size_t FileBrowserActivity::findEntry(const std::string& name) const {

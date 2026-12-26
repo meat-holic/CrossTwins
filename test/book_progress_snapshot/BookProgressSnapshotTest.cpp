@@ -114,6 +114,7 @@ Bytes progressRecord(const uint16_t spine, const uint16_t page, const uint16_t t
 BookProgressSnapshot loadSnapshot(const Bytes& record, BookBinFixture fixture, const bool includeChapter = true,
                                   const size_t progressReadLimit = SIZE_MAX) {
   Storage.clear();
+  Storage.put(BOOK_PATH, {});
   const std::string progressPath = std::string(CACHE_PATH) + "/progress.bin";
   Storage.put(progressPath, record);
   if (progressReadLimit != SIZE_MAX) Storage.setReadLimit(progressPath, progressReadLimit);
@@ -127,6 +128,18 @@ TEST(BookProgressSnapshot, PreservesFourSixAndTenByteProgressMeaning) {
   EXPECT_EQ(loadSnapshot(progressRecord(1, 5, 10, 6), basicBook(), false).percent, 67);
   EXPECT_EQ(loadSnapshot(progressRecord(1, 5, 10, 10), basicBook(), false).percent, 67);
   EXPECT_EQ(loadBookProgress(BOOK_PATH), 67);
+}
+
+TEST(BookProgressSnapshot, AcceptsV10BookMetadataUntilReindexed) {
+  auto legacy = basicBook();
+  legacy.bytes[0] = 10;
+  const auto snapshot = loadSnapshot(progressRecord(1, 5, 10, 6), std::move(legacy));
+  EXPECT_EQ(snapshot.percent, 67);
+  EXPECT_NE(snapshot.chapterTitle[0], '\0');
+
+  auto unsupported = basicBook();
+  unsupported.bytes[0] = 9;
+  EXPECT_EQ(loadSnapshot(progressRecord(1, 5, 10, 6), std::move(unsupported)).percent, -1);
 }
 
 TEST(BookProgressSnapshot, RejectsUnsupportedProgressLengthsAndKeepsUnsupportedTextBooksEmpty) {

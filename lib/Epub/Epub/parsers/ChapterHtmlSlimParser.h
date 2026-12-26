@@ -13,6 +13,7 @@
 
 #include "Epub/FootnoteEntry.h"
 #include "Epub/ParsedText.h"
+#include "Epub/ReaderRenderSpec.h"
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
@@ -35,6 +36,10 @@ class ChapterHtmlSlimParser {
   int skipUntilDepth = INT_MAX;
   int boldUntilDepth = INT_MAX;
   int italicUntilDepth = INT_MAX;
+  // Depth of the open h1-h6, INT_MAX outside one. Blocks started inside it are not
+  // hyphenated: a title split across lines mid-word reads badly.
+  int headingDepth = INT_MAX;
+  bool blockHyphenationEnabled() const { return hyphenationEnabled && headingDepth == INT_MAX; }
   // buffer for building up words from characters, will auto break if longer than this
   // leave one char at end for null pointer
   char partWordBuffer[MAX_WORD_SIZE + 1] = {};
@@ -54,11 +59,14 @@ class ChapterHtmlSlimParser {
   uint8_t paragraphIndentSpaces = 2;
   int8_t characterSpacing = 0;
   uint8_t wordSpacingPercent = 100;
+  PublisherFonts publisherFonts = PublisherFonts::Off;
   uint8_t paragraphAlignment;
   uint16_t viewportWidth;
   uint16_t viewportHeight;
   bool hyphenationEnabled;
   bool focusReadingEnabled;
+  bool widowOrphanControlEnabled;
+  uint8_t bionicReadingStage = 5;
   const CssParser* cssParser;
   bool embeddedStyle;
   uint8_t imageRendering;
@@ -81,10 +89,14 @@ class ChapterHtmlSlimParser {
     bool hasSup = false, sup = false;
     bool hasSub = false, sub = false;
     bool hasSmallCaps = false, smallCaps = false;
+    bool hasTextTransform = false;
+    CssTextTransform textTransform = CssTextTransform::None;
     bool hasWhiteSpace = false, preserveWhitespace = false;
     // Inline font size: a multiple of the parent size, or of the body size when rem.
     bool hasFontScale = false, fontScaleRem = false;
     float fontScale = 1.0f;
+    bool hasFontFamily = false;
+    uint32_t fontFamily = 0;  // CssStyle::fontFamily
   };
   std::vector<StyleStackEntry> inlineStyleStack;
   std::vector<BlockStyle> blockStyleStack;  // accumulated block styles from open ancestor elements
@@ -103,7 +115,15 @@ class ChapterHtmlSlimParser {
   bool effectiveSup = false;
   bool effectiveSub = false;
   bool effectiveSmallCaps = false;
+  CssTextTransform effectiveTextTransform = CssTextTransform::None;
+  bool capitalizePending = false;  // text-transform: capitalize has not reached this word's first letter
   bool effectivePreserveWhitespace = false;
+  // Embedded font-family for the next word after PublisherFonts filtering; 0 = reader font.
+  uint32_t effectiveFontFamily = 0;
+  // Root-declared or predominant prose family, kept in the reader font in Accents mode.
+  uint32_t bodyFontFamily = 0;
+  bool bodyFontDetected = false;
+  bool detectBodyFont();
   bool pendingPageBreak = false;  // set when a page-break-after element closes
 
   // Initial letter captured from a ::first-letter block or a leading float/initial-letter span,
@@ -252,6 +272,8 @@ class ChapterHtmlSlimParser {
   void closeBoxScope();
   void emitBoxSegment(const BoxScope& box, bool closing);
   void armFirstLetterDropCap(const char* tagName, const std::string& classAttr, const char* idAttr);
+  // Applies the element's ::first-line small caps to the block it starts.
+  void applyFirstLineStyle(const char* tagName, const std::string& classAttr, const char* idAttr);
   bool captureDropCapCodepoint(const char* bytes, int length);
   void cancelDropCapToWord();
   void layoutCurrentBlock(bool includeLastLine);
@@ -263,7 +285,7 @@ class ChapterHtmlSlimParser {
   void planTableColumns(const TableColumnMeasure& measure);
   void applyPendingPageBreak();
   void pushBlockStyle(const BlockStyle& accumulated);
-  void flushPartWordBuffer();
+  void flushPartWordBuffer(bool completeWord = false);
   void breakTextLine(const BlockStyle& style);
   void fallbackTableRowToStacked();
   void closeTableCell();
@@ -273,6 +295,8 @@ class ChapterHtmlSlimParser {
   void makePages(bool includeLastLine = true, bool paragraphEnd = true);
   void applyBlockFontScale(BlockStyle& blockStyle, const CssStyle& cssStyle, const char* tagName) const;
   int fontIdForScale(float scale) const;
+  // The embedded family's font at `scale` when the book provides it, else fontIdForScale.
+  int fontIdFor(float scale, uint32_t family) const;
   int prepareBlockFont(ParsedText& text, float scale);
   static EpdFontFamily::Style fontStyleForTextDecoration(CssTextDecoration decoration);
   static void applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css);
@@ -293,7 +317,7 @@ class ChapterHtmlSlimParser {
       std::shared_ptr<Epub> epub, const std::string& filepath, GfxRenderer& renderer, const int fontId,
       const float lineCompression, const bool extraParagraphSpacing, const uint8_t paragraphAlignment,
       const uint16_t viewportWidth, const uint16_t viewportHeight, const bool hyphenationEnabled,
-      const bool focusReadingEnabled,
+      const bool focusReadingEnabled, const bool widowOrphanControlEnabled,
       const std::function<void(std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t)>& completePageFn,
       const bool embeddedStyle, const std::string& contentBase, const std::string& imageBasePath,
       const uint8_t imageRendering = 0, std::vector<std::string> tocAnchors = {},
@@ -310,6 +334,7 @@ class ChapterHtmlSlimParser {
         viewportHeight(viewportHeight),
         hyphenationEnabled(hyphenationEnabled),
         focusReadingEnabled(focusReadingEnabled),
+        widowOrphanControlEnabled(widowOrphanControlEnabled),
         completePageFn(completePageFn),
         popupFn(popupFn),
         cssParser(cssParser),
@@ -324,7 +349,9 @@ class ChapterHtmlSlimParser {
     characterSpacing = character;
     wordSpacingPercent = wordPercent;
   }
+  void setBionicReadingStage(uint8_t stage) { bionicReadingStage = stage; }
   void setParagraphIndentSpaces(const uint8_t spaces) { paragraphIndentSpaces = spaces; }
+  void setPublisherFonts(const PublisherFonts mode) { publisherFonts = mode; }
 
   // One-shot parse: builds every page before returning (begin + step* + finish).
   bool parseAndBuildPages();

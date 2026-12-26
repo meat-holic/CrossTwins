@@ -1,11 +1,13 @@
 #include "TextBlock.h"
 
 #include <BidiUtils.h>
+#include <EpdFontData.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <MemoryManager.h>
 #include <Serialization.h>
+#include <Utf8.h>
 
 #include <cstring>
 #include <string_view>
@@ -13,12 +15,16 @@
 #include "../../../../src/fontIds.h"
 #include "../CjkBreaks.h"
 
-size_t TextBlock::arenaSize(const uint16_t wordCount, const bool hasFocus, const uint16_t textBytes) {
+size_t TextBlock::arenaSize(const uint16_t wordCount, const bool hasFocus, const uint16_t textBytes,
+                            const bool hasDisplay, const uint16_t displayBytes) {
   // Layout documented in TextBlock.h: 16-bit arrays first, then 8-bit arrays, then text.
   size_t size =
       static_cast<size_t>(wordCount) * (sizeof(SourceRange) + sizeof(uint16_t) + sizeof(int16_t) + sizeof(uint8_t));
   if (hasFocus) {
     size += static_cast<size_t>(wordCount) * (sizeof(uint16_t) + sizeof(uint8_t));
+  }
+  if (hasDisplay) {
+    size += static_cast<size_t>(wordCount) * sizeof(uint16_t) + displayBytes;
   }
   return size + textBytes;
 }
@@ -35,6 +41,9 @@ void TextBlock::bindArenaPointers() {
     focusSplitXArr = reinterpret_cast<const uint16_t*>(base + off);
     off += wc * 2;
   }
+  if (displayPresent) {
+    off += wc * 2;
+  }
   stylesArr = base + off;
   off += wc;
   if (focusPresent) {
@@ -48,7 +57,8 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
                      const std::vector<EpdFontFamily::Style>& wordStyles, const std::vector<uint8_t>& focusBoundary,
                      const std::vector<uint16_t>& focusSplitX, const BlockStyle& blockStyle,
                      std::vector<std::string> rubyTexts, std::vector<LinkSpan> linkSpans,
-                     const std::vector<SourceRange>& ranges, const uint16_t paragraphStartWord)
+                     const std::vector<SourceRange>& ranges, const uint16_t paragraphStartWord,
+                     const std::vector<std::string>& displayWords)
     : blockStyle(blockStyle),
       paragraphStartWord(paragraphStartWord),
       rubyTexts(std::move(rubyTexts)),
@@ -64,10 +74,12 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
   // Focus annotations are optional: empty vectors mean no word in this block has a split.
   // When present, they must be sized in lockstep with words[].
   const bool hasFocus = !focusBoundary.empty();
+  const bool hasDisplay = !displayWords.empty();
   if ((!ranges.empty() && ranges.size() != words.size()) || words.size() != wordXpos.size() ||
       words.size() != wordStyles.size() || words.size() > 10000 ||
       (paragraphStartWord != UINT16_MAX && paragraphStartWord >= words.size()) ||
-      (hasFocus && (words.size() != focusBoundary.size() || words.size() != focusSplitX.size()))) {
+      (hasFocus && (words.size() != focusBoundary.size() || words.size() != focusSplitX.size())) ||
+      (hasDisplay && words.size() != displayWords.size())) {
     LOG_ERR("TXB", "Construction failed: size mismatch (words=%u, xpos=%u, styles=%u, boundary=%u, splitX=%u)",
             static_cast<uint32_t>(words.size()), static_cast<uint32_t>(wordXpos.size()),
             static_cast<uint32_t>(wordStyles.size()), static_cast<uint32_t>(focusBoundary.size()),
@@ -78,7 +90,9 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
 
   numWords = static_cast<uint16_t>(words.size());
   focusPresent = hasFocus;
+  displayPresent = hasDisplay;
   if (numWords == 0) {
+    displayPresent = false;
     return;  // valid empty block, no arena
   }
 
@@ -94,8 +108,21 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
     return;
   }
   textBytes = static_cast<uint16_t>(totalText);
+  size_t totalDisplay = 0;
+  if (displayPresent) {
+    for (const auto& d : displayWords) totalDisplay += d.empty() ? 0 : d.size() + 1;
+    if (totalDisplay > UINT16_MAX - 1) {
+      LOG_ERR("TXB", "Display text %u bytes exceeds arena limit; drawing unshaped",
+              static_cast<uint32_t>(totalDisplay));
+      displayPresent = false;
+      totalDisplay = 0;
+    }
+    // Every word draws as its own text (nothing was shaped or reordered).
+    if (totalDisplay == 0) displayPresent = false;
+  }
+  displayBytes = static_cast<uint16_t>(totalDisplay);
 
-  const size_t size = arenaSize(numWords, focusPresent, textBytes);
+  const size_t size = arenaSize(numWords, focusPresent, textBytes, displayPresent, displayBytes);
   arena = makeUniqueNoThrow<uint8_t[]>(size);
   if (!arena) {
     // Evict rebuildable caches (SD-font mini data, render glyph cache) and
@@ -107,7 +134,9 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
     LOG_ERR("TXB", "OOM: arena %u bytes", static_cast<uint32_t>(size));
     numWords = 0;
     textBytes = 0;
+    displayBytes = 0;
     focusPresent = false;
+    displayPresent = false;
     isValid = false;
     return;
   }
@@ -136,11 +165,39 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
       boundary[i] = focusBoundary[i];
     }
   }
+  if (displayPresent) {
+    auto* displayOff = const_cast<uint16_t*>(displayOffsets());
+    auto* display = const_cast<char*>(displayText());
+    uint16_t dOff = 0;
+    for (uint16_t i = 0; i < numWords; i++) {
+      if (displayWords[i].empty()) {
+        displayOff[i] = NO_DISPLAY;
+        continue;
+      }
+      displayOff[i] = dOff;
+      memcpy(display + dOff, displayWords[i].data(), displayWords[i].size());
+      dOff += static_cast<uint16_t>(displayWords[i].size());
+      display[dOff++] = '\0';
+    }
+  }
 }
 
 bool TextBlock::hasRuby() const {
   for (const auto& rt : rubyTexts) {
     if (!rt.empty()) return true;
+  }
+  return false;
+}
+
+bool TextBlock::hasVisibleText() const {
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const auto* cursor = reinterpret_cast<const unsigned char*>(wordText(i));
+    while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+      const bool whitespace = cp == 0x20 || (cp >= 0x09 && cp <= 0x0D) || cp == 0xA0 ||
+                              (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F ||
+                              cp == 0x205F || cp == 0x3000;
+      if (!whitespace) return true;
+    }
   }
   return false;
 }
@@ -189,7 +246,93 @@ int TextBlock::extraAscent(const GfxRenderer& renderer, const int sectionFontId)
          renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
 }
 
-void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y) const {
+void TextBlock::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int y, int& top,
+                          int& bottom) const {
+  if (!isValid || numWords == 0) {
+    top = bottom = y;
+    return;
+  }
+
+  const int fontId = renderFontId(renderer, blockFontId(sectionFontId), sectionFontId);
+  const int ascender = lineAscent(renderer, sectionFontId);
+  const int blockAscender = renderer.getFontAscenderSize(fontId);
+  const int rubyShift = getRubyShift(ascender);
+  top = y;
+  bottom = y;
+  bool hasUnmeasuredGlyph = false;
+
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const int wordFont = renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId);
+    const int wordAscender = renderer.getFontAscenderSize(wordFont);
+    const EpdFontFamily::Style style = wordStyle(i);
+    int wordY = y + rubyShift + (ascender - wordAscender);
+    if ((style & EpdFontFamily::SUP) != 0) {
+      wordY -= ascender * 2 / 5;
+    } else if ((style & EpdFontFamily::SUB) != 0) {
+      wordY += ascender / 4;
+    }
+
+    const int scale256 = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0
+                             ? 128
+                             : ((style & EpdFontFamily::SMALL_CAPS) != 0 ? 192 : 256);
+    const char* renderedWord = displayForm(i);
+    if (!renderedWord) renderedWord = wordText(i);
+    const auto* cursor = reinterpret_cast<const unsigned char*>(renderedWord);
+    bool wordMeasured = false;
+    while (const uint32_t sourceCp = utf8NextCodepoint(&cursor)) {
+      const uint32_t cp = (style & EpdFontFamily::SMALL_CAPS) != 0 ? utf8SmallCapsUpper(sourceCp) : sourceCp;
+      int32_t advanceFP = 0;
+      int glyphTop = 0;
+      int glyphHeight = 0;
+      if (!renderer.getCodepointMetrics(wordFont, cp, style, advanceFP, glyphTop, glyphHeight)) {
+        hasUnmeasuredGlyph = true;
+        continue;
+      }
+
+      const int baseline = wordY + renderer.getFontAscenderSize(wordFont);
+      const int scaledTop = glyphTop * scale256 / 256;
+      const int scaledHeight = (glyphHeight * scale256 + 255) / 256;
+      top = std::min(top, baseline - scaledTop - 1);
+      bottom = std::max(bottom, baseline - scaledTop + scaledHeight + 1);
+      wordMeasured = true;
+    }
+    if (!wordMeasured) hasUnmeasuredGlyph = true;
+
+    if ((style & EpdFontFamily::UNDERLINE) != 0) bottom = std::max(bottom, wordY + wordAscender + 3);
+
+    if (!rubyTexts.empty() && i < rubyTexts.size() && !rubyTexts[i].empty() &&
+        (style & EpdFontFamily::RUBY_CONTINUE) == 0) {
+      const int rubyY = wordY - ascender;
+      const int rubyBaseline = rubyY + renderer.getFontAscenderSize(fontId);
+      const auto* rubyCursor = reinterpret_cast<const unsigned char*>(rubyTexts[i].c_str());
+      bool rubyMeasured = false;
+      while (const uint32_t cp = utf8NextCodepoint(&rubyCursor)) {
+        int32_t advanceFP = 0;
+        int glyphTop = 0;
+        int glyphHeight = 0;
+        if (!renderer.getCodepointMetrics(fontId, cp, EpdFontFamily::SUP, advanceFP, glyphTop, glyphHeight)) {
+          hasUnmeasuredGlyph = true;
+          continue;
+        }
+        const int scaledTop = glyphTop / 2;
+        const int scaledHeight = (glyphHeight + 1) / 2;
+        top = std::min(top, rubyBaseline - scaledTop - 1);
+        bottom = std::max(bottom, rubyBaseline - scaledTop + scaledHeight + 1);
+        rubyMeasured = true;
+      }
+      if (!rubyMeasured) hasUnmeasuredGlyph = true;
+    }
+  }
+
+  if (hasUnmeasuredGlyph) {
+    top = std::min(top, y - blockAscender);
+    bottom =
+        std::max(bottom, y + renderer.getLineHeight(fontId) + extraAscent(renderer, sectionFontId) + rubyShift + 3);
+  }
+}
+
+void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y,
+                       const bool black) const {
   if (!isValid) {
     LOG_ERR("TXB", "Render skipped: invalid block");
     return;
@@ -201,6 +344,25 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   const bool scanning = renderer.isFontCacheScanning();
   // Words in other sizes share the baseline set by the line's tallest font.
   const int ascender = lineAscent(renderer, sectionFontId);
+  // Loop-invariant: hoisted out of the word loop so rubyTexts is scanned once,
+  // not once per word.
+  const int rubyShift = getRubyShift(ascender);
+
+  // Grayscale strip passes render the whole page once per strip band, and each
+  // out-of-band word would still run shaping and measurement before the
+  // per-glyph cull drops it. Skip the entire line when its ink cannot reach the
+  // active band; the query is always true outside strip mode, so full-page
+  // passes are unaffected. Ruby hangs above the line top by its shift, and the
+  // band below covers a full descent margin, so it over-approximates the ink.
+  // A CenterRaised combining mark is lifted until its bottom clears the base
+  // glyph's top by MIN_GAP_PX (raiseAboveBase), and a mark's ink can reach the
+  // ascender, so line ink can rise that far above the line top too. The box
+  // spans the full width: a negative text-indent puts ink left of x, and in
+  // portrait the strip bands run along logical X.
+  const int topOverhang = rubyShift + ascender + combiningMark::MIN_GAP_PX;
+  if (!renderer.glyphIntersectsStrip(0, y - topOverhang, renderer.getScreenWidth(), y + rubyShift + 2 * ascender)) {
+    return;
+  }
 
   // Resolve ruby positions. Layout (extractLine) has already reserved extraStartOffset on the
   // left and extraEndOffset on the right, so the centered rubyX is always within the page margins.
@@ -240,7 +402,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
 
         const int lastWordIdx = i + groupWordCount - 1;
         const int lastWordWidth =
-            renderer.getTextAdvanceX(fontId, wordText(lastWordIdx), wordStyle(lastWordIdx), tracking);
+            renderer.getTextAdvanceX(fontId, laidOutWord(lastWordIdx), wordStyle(lastWordIdx), tracking);
         const int groupActualWidth = (xposArr[lastWordIdx] + lastWordWidth) - xposArr[i];
 
         RubyDrawInfo& info = rubies[i];
@@ -306,7 +468,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
 
   const auto flushDecoration = [&](DecorationLineTracker& line) {
     if (line.active()) {
-      renderer.drawLine(line.startX, line.yPos, line.endX, line.yPos, 2, true);
+      renderer.drawLine(line.startX, line.yPos, line.endX, line.yPos, 2, black);
       line.reset();
     }
   };
@@ -316,17 +478,14 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
     }
   };
 
-  // Loop-invariant: hoisted out of the word loop so rubyTexts is scanned once,
-  // not once per word.
-  const int rubyShift = getRubyShift(ascender);
-
   for (uint16_t i = 0; i < numWords; i++) {
     const char* word = wordText(i);
+    const uint8_t boundary = focusBoundary(i);
+    const GfxRenderer::LaidOutText laidOut = laidOutWord(i);
     const int wordX = xposArr[i] + x;
     const EpdFontFamily::Style currentStyle = wordStyle(i);
     const auto baseDir =
         static_cast<BidiUtils::BidiBaseDir>(BidiUtils::detectParagraphLevel(word, blockStyle.isRtl ? 1 : 0));
-    const uint8_t boundary = focusBoundary(i);
     const int wordFont = wordFontData ? renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId) : fontId;
     const int wordAscender = wordFont == fontId && !wordFontData ? ascender : renderer.getFontAscenderSize(wordFont);
 
@@ -361,22 +520,22 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
       const bool rtl = BidiUtils::startsWithRtl(word);
       const int prefixX = drawX + (rtl ? focusSplitXArr[i] : 0);
       const int suffixX = drawX + (rtl ? 0 : focusSplitXArr[i]);
-      renderer.drawText(wordFont, prefixX, wordY, boldBuf, true, boldStyle, baseDir, tracking);
-      renderer.drawText(wordFont, suffixX, wordY, word + boldLen, true, currentStyle, baseDir, tracking);
+      renderer.drawText(wordFont, prefixX, wordY, boldBuf, black, boldStyle, baseDir, tracking);
+      renderer.drawText(wordFont, suffixX, wordY, word + boldLen, black, currentStyle, baseDir, tracking);
     } else {
-      renderer.drawText(wordFont, drawX, wordY, word, true, currentStyle, baseDir, tracking);
+      renderer.drawText(wordFont, drawX, wordY, laidOut, black, currentStyle, baseDir, tracking);
     }
 
     // Horizontal ruby text rendering
     if (blockHasRuby && i < rubyTexts.size() && !rubyTexts[i].empty() &&
         (wordStyle(i) & EpdFontFamily::RUBY_CONTINUE) == 0) {
       if (scanning) {
-        renderer.drawText(fontId, 0, 0, rubyTexts[i].c_str(), true, EpdFontFamily::SUP);
+        renderer.drawText(fontId, 0, 0, rubyTexts[i].c_str(), black, EpdFontFamily::SUP);
       } else {
         const int rubyY = wordY - ascender;
         const RubyDrawInfo& ruby = rubies[i];
         if (ruby.spread == 0) {
-          renderer.drawText(fontId, ruby.x, rubyY, rubyTexts[i].c_str(), true, EpdFontFamily::SUP, ruby.baseDir,
+          renderer.drawText(fontId, ruby.x, rubyY, rubyTexts[i].c_str(), black, EpdFontFamily::SUP, ruby.baseDir,
                             tracking);
         } else {
           // The edge gap is capped (see layout), so the remaining space is split evenly over the n-1
@@ -390,7 +549,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
             const int tokenIndex = ruby.baseDir == BidiUtils::BidiBaseDir::RTL ? n - 1 - k : k;
             rubyToken(ruby.text, ruby.breaks, static_cast<size_t>(tokenIndex), tok);
             const int gx = ruby.x + pen + ruby.edge + (innerTotal * k + (n - 1) / 2) / (n - 1);
-            renderer.drawText(fontId, gx, rubyY, tok.c_str(), true, EpdFontFamily::SUP, ruby.baseDir, tracking);
+            renderer.drawText(fontId, gx, rubyY, tok.c_str(), black, EpdFontFamily::SUP, ruby.baseDir, tracking);
             pen += renderer.getTextAdvanceX(fontId, tok.c_str(), EpdFontFamily::SUP, tracking);
           }
         }
@@ -403,13 +562,18 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
 
     if (EpdFontFamily::hasTextDecoration(currentStyle)) {
       int lineStartX = drawX;
-      int lineWidth = renderer.getTextAdvanceX(wordFont, word, currentStyle, tracking, baseDir,
+      int lineWidth = renderer.getTextAdvanceX(wordFont, laidOut, currentStyle, tracking, baseDir,
                                                GfxRenderer::TextMeasureMode::Rendered);
 
       // Do not decorate the synthetic em-space used for paragraph indentation.
-      if (wordTextLen(i) >= 3 && static_cast<uint8_t>(word[0]) == 0xE2 && static_cast<uint8_t>(word[1]) == 0x80 &&
-          static_cast<uint8_t>(word[2]) == 0x83) {
-        const char* visibleText = word + 3;
+      const auto startsWithEmSpace = [](const char* s) {
+        return static_cast<uint8_t>(s[0]) == 0xE2 && static_cast<uint8_t>(s[1]) == 0x80 &&
+               static_cast<uint8_t>(s[2]) == 0x83;
+      };
+      if (wordTextLen(i) >= 3 && startsWithEmSpace(word)) {
+        const char* visibleDisplay =
+            laidOut.display && startsWithEmSpace(laidOut.display) ? laidOut.display + 3 : nullptr;
+        const GfxRenderer::LaidOutText visibleText{word + 3, visibleDisplay};
         lineStartX += renderer.getTextAdvanceX(wordFont, "\xe2\x80\x83", currentStyle, tracking, baseDir,
                                                GfxRenderer::TextMeasureMode::Rendered);
         lineWidth = renderer.getTextAdvanceX(wordFont, visibleText, currentStyle, tracking, baseDir,
@@ -465,11 +629,16 @@ bool TextBlock::serialize(HalFile& file) const {
   // exactly the on-disk layout (see TextBlock.h), so one write covers all
   // per-word arrays and the text blob.
   serialization::writePod(file, numWords);
-  serialization::writePod(file, static_cast<uint8_t>(focusPresent ? 1 : 0));
+  serialization::writePod(file,
+                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0) |
+                                               (blockStyle.keepWithNext ? FLAG_HEADING : 0)));
   serialization::writePod(file, textBytes);
   serialization::writePod(file, paragraphStartWord);
+  if (displayPresent) {
+    serialization::writePod(file, displayBytes);
+  }
   if (numWords > 0) {
-    const size_t size = arenaSize(numWords, focusPresent, textBytes);
+    const size_t size = arenaSize(numWords, focusPresent, textBytes, displayPresent, displayBytes);
     if (file.write(arena.get(), size) != size) {
       LOG_ERR("TXB", "Serialization failed: arena write (%u bytes)", static_cast<uint32_t>(size));
       return false;
@@ -515,13 +684,22 @@ bool TextBlock::serialize(HalFile& file) const {
 
 std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   uint16_t wc;
-  uint8_t hasFocus;
+  uint8_t flags;
   uint16_t textBytes;
   uint16_t paragraphStartWord;
+  uint16_t displayBytes = 0;
   serialization::readPod(file, wc);
-  serialization::readPod(file, hasFocus);
+  serialization::readPod(file, flags);
   serialization::readPod(file, textBytes);
   serialization::readPod(file, paragraphStartWord);
+  const bool hasDisplay = (flags & FLAG_DISPLAY) != 0;
+  if (hasDisplay) {
+    serialization::readPod(file, displayBytes);
+  }
+  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY | FLAG_HEADING)) != 0 || (hasDisplay && wc == 0)) {
+    LOG_ERR("TXB", "Deserialization failed: bad flags 0x%02X", flags);
+    return nullptr;
+  }
 
   // Sanity checks: cap the arena allocation and reject impossible geometry
   // (every word carries at least its NUL terminator).
@@ -542,10 +720,13 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   block->numWords = wc;
   block->textBytes = textBytes;
   block->paragraphStartWord = paragraphStartWord;
-  block->focusPresent = hasFocus != 0;
+  block->displayBytes = displayBytes;
+  block->focusPresent = (flags & FLAG_FOCUS) != 0;
+  block->displayPresent = hasDisplay;
+  block->blockStyle.keepWithNext = (flags & FLAG_HEADING) != 0;
 
   if (wc > 0) {
-    const size_t size = arenaSize(wc, block->focusPresent, textBytes);
+    const size_t size = arenaSize(wc, block->focusPresent, textBytes, hasDisplay, displayBytes);
     block->arena = makeUniqueNoThrow<uint8_t[]>(size);
     if (!block->arena) {
       LOG_ERR("TXB", "OOM: arena %u bytes", static_cast<uint32_t>(size));
@@ -570,6 +751,24 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
       if (textOff[i] <= textOff[i - 1] || textOff[i] >= textBytes || text[textOff[i] - 1] != '\0') {
         LOG_ERR("TXB", "Deserialization failed: corrupt word offset %u", i);
         return nullptr;
+      }
+    }
+    // Display offsets: each either absent or the start of a NUL-terminated
+    // entry inside the display region.
+    if (hasDisplay) {
+      const uint16_t* displayOff = block->displayOffsets();
+      const char* display = block->displayText();
+      if (displayBytes == 0 || display[displayBytes - 1] != '\0') {
+        LOG_ERR("TXB", "Deserialization failed: corrupt display layout");
+        return nullptr;
+      }
+      for (uint16_t i = 0; i < wc; i++) {
+        const uint16_t off = displayOff[i];
+        if (off == NO_DISPLAY) continue;
+        if (off >= displayBytes || (off > 0 && display[off - 1] != '\0')) {
+          LOG_ERR("TXB", "Deserialization failed: corrupt display offset %u", i);
+          return nullptr;
+        }
       }
     }
   }

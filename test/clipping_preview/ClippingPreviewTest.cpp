@@ -1,4 +1,5 @@
 #include <Epub/ReaderRenderSpec.h>
+#include <Epub/SectionCacheFormat.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -309,8 +310,65 @@ TEST(ClippingHighlight, LegacySignatureIncludesCharacterAndWordSpacing) {
   EXPECT_NE(readerRenderSpecSignature(spec), original);
 }
 
+TEST(ClippingHighlight, LegacySignatureIncludesPublisherFontMode) {
+  ReaderRenderSpec spec;
+  const auto off = readerRenderSpecSignature(spec);
+  spec.publisherFonts = PublisherFonts::Accents;
+  const auto accents = readerRenderSpecSignature(spec);
+  spec.publisherFonts = PublisherFonts::All;
+  const auto all = readerRenderSpecSignature(spec);
+  EXPECT_NE(off, accents);
+  EXPECT_NE(off, all);
+  EXPECT_NE(accents, all);
+}
+
+TEST(ClippingHighlight, WidowOrphanPolicyPreservesEnabledSignatureAndSeparatesDisabledAnchors) {
+  ReaderRenderSpec spec;
+  const uint32_t enabledSignature = readerRenderSpecSignature(spec);
+  EXPECT_NE(enabledSignature, 0x3A8FBBDCU);  // Pre-Stable page-local anchors must not match.
+  EXPECT_TRUE(spec.widowOrphanControlEnabled);
+
+  spec.widowOrphanControlEnabled = false;
+  EXPECT_NE(readerRenderSpecSignature(spec), enabledSignature);
+  EXPECT_FALSE(readerRenderSpecsMatch(ReaderRenderSpec{}, spec));
+
+  spec.widowOrphanControlEnabled = true;
+  EXPECT_EQ(readerRenderSpecSignature(spec), enabledSignature);
+  EXPECT_TRUE(readerRenderSpecsMatch(ReaderRenderSpec{}, spec));
+}
+
+TEST(SectionCacheFormat, AdvancesOnlyTheSectionCacheContract) {
+  EXPECT_EQ(section_cache_format::SECTION_FILE_VERSION, 82);
+  EXPECT_EQ(section_cache_format::SECTION_FILE_PARTIAL_VERSION, 0xC8);
+  EXPECT_EQ(section_cache_format::HEADER_SIZE, 47u);
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(79));
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(0xCB));
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(80));
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(0xCA));
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(81));
+  EXPECT_FALSE(section_cache_format::isSupportedVersion(0xC9));
+  EXPECT_TRUE(section_cache_format::isSupportedVersion(82));
+  EXPECT_TRUE(section_cache_format::isSupportedVersion(0xC8));
+  EXPECT_TRUE(section_cache_format::isPartialVersion(0xC8));
+  EXPECT_FALSE(section_cache_format::isPartialVersion(82));
+}
+
 TEST(SelectionGeometry, KeepsCursorClearOfHintsOnEitherAxis) {
   EXPECT_EQ(selectionGeometry::keepVisible(0, 20, 40, 700), 40);
   EXPECT_EQ(selectionGeometry::keepVisible(735, 20, 40, 700), -15);
   EXPECT_EQ(selectionGeometry::keepVisible(100, 20, 40, 700), 0);
+}
+
+TEST(ClippingHighlight, BionicStrengthInvalidatesActiveLayoutOnly) {
+  ReaderRenderSpec spec;
+  const auto off = readerRenderSpecSignature(spec);
+  spec.bionicReadingStage = 0;
+  EXPECT_EQ(readerRenderSpecSignature(spec), off);
+  spec.focusReadingEnabled = true;
+  const auto low = readerRenderSpecSignature(spec);
+  EXPECT_NE(low, off);
+  for (uint8_t stage = 1; stage < 6; ++stage) {
+    spec.bionicReadingStage = stage;
+    EXPECT_NE(readerRenderSpecSignature(spec), low);
+  }
 }

@@ -13,23 +13,41 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "ReaderFontSizes.h"
+#include "ReaderLayout.h"
 #include "ReaderLineSpacing.h"
 #include "SdCardFontSystem.h"
+#include "SettingIndent.h"
+#include "SettingsList.h"
 #include "TextSettingsPreview.h"
 #include "components/UITheme.h"
+#include "components/UiAppHost.h"
+#include "components/themes/windows31/Windows31ScreenLayout.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
 
 namespace {
-// Tab labels for Font | Size | Layout | Style.
-constexpr StrId TAB_NAME_IDS[] = {StrId::STR_FONT, StrId::STR_SIZE, StrId::STR_LAYOUT, StrId::STR_STYLE};
+// Tab labels for Font | Size | Layout | Style | Access.
+constexpr StrId BIONIC_IDS[] = {StrId::STR_BIONIC_0,  StrId::STR_BIONIC_20, StrId::STR_BIONIC_40,
+                                StrId::STR_BIONIC_60, StrId::STR_BIONIC_80, StrId::STR_BIONIC_100};
+constexpr StrId TAB_NAME_IDS[] = {StrId::STR_FONT, StrId::STR_SIZE, StrId::STR_LAYOUT, StrId::STR_STYLE,
+                                  StrId::STR_READING_ASSISTANCE_TAB};
 
 constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
     StrId::STR_LINE_SPACING,          StrId::STR_WORD_SPACING, StrId::STR_CHARACTER_SPACING, StrId::STR_EXTRA_SPACING,
-    StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,    StrId::STR_SCREEN_MARGIN};
-constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING, StrId::STR_HYPHENATION_NO_PREVIEW,
-                                        StrId::STR_EMBEDDED_STYLE_NO_PREVIEW, StrId::STR_TEXT_AA_NO_PREVIEW};
+    StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,    StrId::STR_PARAGRAPH_WIDTH};
+constexpr StrId GUIDELINE_PATTERN_IDS[] = {StrId::STR_GUIDELINE_THIN_SOLID,   StrId::STR_GUIDELINE_THICK_SOLID,
+                                           StrId::STR_GUIDELINE_SPARSE_DOTS,  StrId::STR_GUIDELINE_DENSE_DOTS,
+                                           StrId::STR_GUIDELINE_SHORT_DASHES, StrId::STR_GUIDELINE_LONG_DASHES};
+static_assert(std::size(GUIDELINE_PATTERN_IDS) == GUIDELINE_PATTERN_COUNT);
+constexpr const char* GUIDELINE_POSITION_VALUES[] = {"1", "2", "3", "4", "5"};
+constexpr StrId LINE_TRACKING_MAPPING_IDS[] = {StrId::STR_LINE_TRACKING_FRONT_MAPPING,
+                                               StrId::STR_LINE_TRACKING_SIDE_MAPPING};
+#if CROSSPOINT_VECTOR_FONTS
+constexpr StrId PUBLISHER_FONTS_IDS[] = {StrId::STR_STATE_OFF, StrId::STR_PUBLISHER_FONTS_ACCENTS,
+                                         StrId::STR_PUBLISHER_FONTS_ALL};
+#endif
 
 int findCurrentFontIndex(const SdCardFontRegistry* registry, const char* sdFontFamilyName, uint8_t fontFamily) {
   if (sdFontFamilyName[0] != '\0' && registry) {
@@ -61,6 +79,12 @@ constexpr int WORD_SPACING_MIN = CrossPointSettings::WORD_SPACING_MIN;
 constexpr int WORD_SPACING_MAX = CrossPointSettings::WORD_SPACING_MAX;
 constexpr int WORD_SPACING_STEP = CrossPointSettings::WORD_SPACING_STEP;
 static_assert(std::size(WORD_SPACING_IDS) == (WORD_SPACING_MAX - WORD_SPACING_MIN) / WORD_SPACING_STEP + 1);
+
+Rect windows31TextSettingsFrame(const GfxRenderer& renderer, const int topEdge) {
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  return Windows31Theme::screenWindowRect(renderer, topEdge, safe.y + safe.height);
+}
+
 }  // namespace
 
 TextSettingsActivity::TextSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -107,7 +131,41 @@ void TextSettingsActivity::onEnter() {
 // call only when tab_ or its backing data (fonts_/sizes_) changes, never from
 // buildScreen(), which just refreshes rowValues_/rowItems_[].value in place.
 void TextSettingsActivity::rebuildRowItems() {
+  if (tab_ == Tab::Style) {
+    visibleStyleRows_.clear();
+    visibleStyleRows_.reserve(static_cast<size_t>(StyleRow::Count));
+    visibleStyleRows_.push_back(StyleRow::Hyphenation);
+    visibleStyleRows_.push_back(StyleRow::EmbeddedStyle);
+    visibleStyleRows_.push_back(StyleRow::AntiAliasing);
+#if CROSSPOINT_VECTOR_FONTS
+    visibleStyleRows_.push_back(StyleRow::PublisherFonts);
+#endif
+  } else if (tab_ == Tab::ReadingAssistance) {
+    visibleAssistanceRows_.clear();
+    visibleAssistanceRows_.reserve(static_cast<size_t>(AssistanceRow::Count));
+    visibleAssistanceRows_.push_back(AssistanceRow::FocusReading);
+    if (SETTINGS.focusReadingEnabled) visibleAssistanceRows_.push_back(AssistanceRow::BionicStrength);
+    visibleAssistanceRows_.push_back(AssistanceRow::ReadingGuidelines);
+    if (SETTINGS.readingGuidelinesEnabled) {
+      visibleAssistanceRows_.push_back(AssistanceRow::GuidelinePattern);
+      visibleAssistanceRows_.push_back(AssistanceRow::GuidelinePosition);
+    }
+    visibleAssistanceRows_.push_back(AssistanceRow::LineTracking);
+    if (SETTINGS.lineTrackingEnabled) visibleAssistanceRows_.push_back(AssistanceRow::LineTrackingButtons);
+    visibleAssistanceRows_.push_back(AssistanceRow::WidowOrphanControl);
+  }
+
   const int count = listCount();
+  rowIndentStorage_.clear();
+  size_t indentBytes = 0;
+  if (tab_ == Tab::ReadingAssistance) {
+    for (const AssistanceRow row : visibleAssistanceRows_) {
+      const uint8_t depth = assistanceRowIndentDepth(row);
+      if (depth > 0) indentBytes += indentedSettingLabelSize(I18N.get(assistanceRowNameId(row)), depth);
+    }
+  }
+  rowIndentStorage_.reserve(indentBytes);
+
   rowValues_.assign(count, std::string());
   rowItems_.clear();
   rowItems_.reserve(count);
@@ -124,9 +182,26 @@ void TextSettingsActivity::rebuildRowItems() {
         item.label = I18N.get(LAYOUT_ROW_NAME_IDS[i]);
         break;
       case Tab::Style:
-        item.label = I18N.get(STYLE_ROW_NAME_IDS[i]);
+        item.label = I18N.get(styleRowNameId(styleRowAt(i)));
         break;
-      default:
+      case Tab::ReadingAssistance: {
+        const AssistanceRow row = assistanceRowAt(i);
+        const char* label = I18N.get(assistanceRowNameId(row));
+        const uint8_t depth = assistanceRowIndentDepth(row);
+        if (depth == 0) {
+          item.label = label;
+        } else {
+          const size_t offset = rowIndentStorage_.size();
+          const size_t labelSize = indentedSettingLabelSize(label, depth);
+          rowIndentStorage_.resize(offset + labelSize);
+          copyIndentedSettingLabel(rowIndentStorage_.data() + offset, labelSize, label, depth);
+          item.label = rowIndentStorage_.data() + offset;
+        }
+        if (i == 0) item.sectionHeading = I18N.get(StrId::STR_READING_ASSISTANCE);
+        if (row == AssistanceRow::WidowOrphanControl) item.sectionHeading = I18N.get(StrId::STR_LAYOUT_ASSISTANCE);
+        break;
+      }
+      case Tab::Count:
         break;
     }
     item.actionValue = static_cast<int16_t>(i);
@@ -209,10 +284,19 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   const int tabTop = afterHeader + previewHeight;
   const int rightInset = renderer.getScreenWidth() - (safeArea.x + safeArea.width);
   const int bottomInset = renderer.getScreenHeight() - (safeArea.y + safeArea.height);
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(tabTop), static_cast<int16_t>(rightInset),
-                                                static_cast<int16_t>(bottomInset), static_cast<int16_t>(safeArea.x)});
-
-  buildTabBar(screen);
+  const bool windows31 = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
+  if (windows31) {
+    const Rect tabFrame = windows31TextSettingsFrame(renderer, tabTop);
+    const Rect body = Windows31Theme::windowBodyRect(tabFrame, Windows31Theme::windowTitleBarHeight(renderer));
+    const auto insets = windows31_ui::bodyInsets(body, renderer.getScreenWidth(), renderer.getScreenHeight());
+    screen.setContentMarginFromScreen(fui::Insets{insets.top, insets.right, insets.bottom, insets.left});
+    buildTabBar(screen, fui::Rect{static_cast<int16_t>(body.x), static_cast<int16_t>(body.y),
+                                  static_cast<int16_t>(body.width), static_cast<int16_t>(body.height)});
+  } else {
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(tabTop), static_cast<int16_t>(rightInset),
+                                                  static_cast<int16_t>(bottomInset), static_cast<int16_t>(safeArea.x)});
+    buildTabBar(screen);
+  }
 
   // rowItems_ (label/actionValue) was built by rebuildRowItems() when the tab
   // was last switched; only the live value text needs refreshing here, by
@@ -230,14 +314,27 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
       case Tab::Layout:
         rowValues_[i] = layoutValueText(i);
         break;
+      case Tab::Style:
+        rowValues_[i] = styleRowValueText(styleRowAt(i));
+        break;
+      case Tab::ReadingAssistance:
+        rowValues_[i] = assistanceRowValueText(assistanceRowAt(i));
+        break;
       default:
         break;
     }
     rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
-    if (tab_ == Tab::Style) {
-      GUI.setCheckboxRow(rowItems_[i], styleRowChecked(i));
+    if ((tab_ == Tab::Style || tab_ == Tab::ReadingAssistance) && rowValues_[i].empty()) {
+      const bool checked = tab_ == Tab::Style ? styleRowChecked(i) : assistanceRowChecked(i);
+      if (windows31)
+        Windows31Theme::setCheckboxRow(rowItems_[i], checked);
+      else
+        GUI.setCheckboxRow(rowItems_[i], checked);
     } else if (tab_ == Tab::Layout && i == static_cast<int>(LayoutRow::ParaSpacing)) {
-      GUI.setCheckboxRow(rowItems_[i], SETTINGS.extraParagraphSpacing);
+      if (windows31)
+        Windows31Theme::setCheckboxRow(rowItems_[i], SETTINGS.extraParagraphSpacing);
+      else
+        GUI.setCheckboxRow(rowItems_[i], SETTINGS.extraParagraphSpacing);
     }
   }
 
@@ -252,6 +349,10 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   // maxLines=2 also marks the style explicitly set (see SettingsActivity).
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;
+  if (windows31) {
+    props.scrollIndicatorWidth = 6;
+    props.scrollIndicatorInset = 1;
+  }
   syncTabListViewport(screen, props);
   screen.list(props);
 }
@@ -265,14 +366,36 @@ const char* TextSettingsActivity::confirmLabelText() const {
     case Tab::Layout:
       return ringPos() - 1 == static_cast<int>(LayoutRow::ParaSpacing) ? tr(STR_TOGGLE) : tr(STR_SELECT);
     case Tab::Style:
+      if (ringPos() - 1 < 0 || ringPos() - 1 >= static_cast<int>(visibleStyleRows_.size())) return tr(STR_TOGGLE);
+      switch (styleRowAt(ringPos() - 1)) {
+#if CROSSPOINT_VECTOR_FONTS
+        case StyleRow::PublisherFonts:
+          return tr(STR_SELECT);
+#endif
+        default:
+          break;
+      }
       return tr(STR_TOGGLE);
+    case Tab::ReadingAssistance:
+      if (ringPos() - 1 < 0 || ringPos() - 1 >= static_cast<int>(visibleAssistanceRows_.size())) return tr(STR_TOGGLE);
+      switch (assistanceRowAt(ringPos() - 1)) {
+        case AssistanceRow::BionicStrength:
+        case AssistanceRow::GuidelinePattern:
+        case AssistanceRow::GuidelinePosition:
+        case AssistanceRow::LineTrackingButtons:
+          return tr(STR_SELECT);
+        default:
+          return tr(STR_TOGGLE);
+      }
     default:
       return tr(STR_SELECT);
   }
 }
 
 void TextSettingsActivity::drawChrome() {
-  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), tr(STR_TEXT_SETTINGS));
+  const bool windows31 = UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31);
+  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false),
+                 windows31 ? "" : tr(STR_TEXT_SETTINGS));
 
   const char* familyName = (currentFamilyIndex_ >= 0 && currentFamilyIndex_ < static_cast<int>(fonts_.size()))
                                ? fonts_[currentFamilyIndex_].name.c_str()
@@ -293,15 +416,33 @@ void TextSettingsActivity::drawChrome() {
   textsettings::renderPreview(renderer, previewLayout_, metrics_.previewPadding, metrics_.verticalSpacing,
                               previewBounds, labelBuf);
   renderer.setClipRect(savedX, savedY, savedWidth, savedHeight);
+  if (windows31) {
+    const int tabTop = afterHeader + previewHeight;
+    Windows31Theme::drawWindowFrame(renderer, windows31TextSettingsFrame(renderer, tabTop), tr(STR_TEXT_SETTINGS),
+                                    true);
+  }
 }
 
 void TextSettingsActivity::drawFooter() {
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabelText(), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31)) {
+    if (listCount() > std::max(1, activeNav().visibleRows)) {
+      const int tabTop = afterHeader + previewHeight;
+      const Rect frame = windows31TextSettingsFrame(renderer, tabTop);
+      Windows31Theme::drawScrollArrows(
+          renderer, Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer)));
+    }
+    Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else {
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
 }
 
 void TextSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup_.processRender(renderer, mappedInput)) return;  // picker draws over everything
+  if (optionPopup_.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
+    return;  // picker draws over everything
   UiListActivity::render(std::move(lock));
 }
 
@@ -316,15 +457,13 @@ void TextSettingsActivity::applyFamily(int listIndex) {
   if (font.isBuiltin) {
     SETTINGS.fontFamily = font.settingIndex;
     SETTINGS.sdFontFamilyName[0] = '\0';
-    sdFontSystem.ensureLoaded(renderer);  // unloads the previously resident SD font
+    sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
     currentFamilyIndex_ = listIndex;
   } else if (registry_) {
-    const int sdIdx = font.settingIndex - CrossPointSettings::BUILTIN_FONT_COUNT;
-    const auto& families = registry_->getFamilies();
-    if (sdIdx < static_cast<int>(families.size())) {
-      strncpy(SETTINGS.sdFontFamilyName, families[sdIdx].name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
+    if (registry_->findFamily(font.name)) {
+      strncpy(SETTINGS.sdFontFamilyName, font.name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
       SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
-      sdFontSystem.ensureLoaded(renderer);
+      sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
       currentFamilyIndex_ = listIndex;
     }
   }
@@ -341,7 +480,7 @@ void TextSettingsActivity::applyFamily(int listIndex) {
 void TextSettingsActivity::activateRow(int row) {
   switch (tab_) {
     case Tab::Family:
-      if (row != currentFamilyIndex_) {
+      if (row != currentFamilyIndex_ || (fonts_[row].isBuiltin && SETTINGS.sdFontFamilyName[0] != '\0')) {
         applyFamily(row);
         // Persist immediately (like SettingsActivity's per-change saves): the
         // parent's result callback only runs on a normal finish(), so relying
@@ -367,6 +506,9 @@ void TextSettingsActivity::activateRow(int row) {
     case Tab::Style:
       confirmStyleRow(row);
       break;
+    case Tab::ReadingAssistance:
+      confirmAssistanceRow(row);
+      break;
     default:
       break;
   }
@@ -379,7 +521,7 @@ void TextSettingsActivity::applySize(int listIndex) {
 
   currentSizeIndex_ = listIndex;
   SETTINGS.fontPointSize = sizes_[listIndex].pointSize;
-  sdFontSystem.ensureLoaded(renderer);
+  sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
 }
 
 void TextSettingsActivity::confirmLayoutRow(int row) {
@@ -390,14 +532,11 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       requestUpdate();
       break;
     case LayoutRow::ParaIndentation: {
-      std::vector<std::string> options;
-      options.reserve(6);
-      options.push_back(tr(STR_STATE_OFF));
-      for (int spaces = 1; spaces <= 5; ++spaces) options.push_back(std::to_string(spaces));
-      optionPopup_.show(StrId::STR_PARAGRAPH_INDENTATION, options, SETTINGS.paragraphIndentSpaces, [](int idx) {
-        SETTINGS.paragraphIndentSpaces = static_cast<uint8_t>(idx);
-        SETTINGS.saveToFile();
-      });
+      optionPopup_.show(StrId::STR_PARAGRAPH_INDENTATION, paragraphIndentLabels(), SETTINGS.paragraphIndentation,
+                        [](int idx) {
+                          SETTINGS.paragraphIndentation = static_cast<uint8_t>(idx);
+                          SETTINGS.saveToFile();
+                        });
       requestUpdate();
       break;
     }
@@ -438,11 +577,18 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       break;
     case LayoutRow::ScreenMargin: {
       std::vector<std::string> options;
-      options.reserve((MARGIN_MAX - MARGIN_MIN) / MARGIN_STEP + 1);
-      for (int m = MARGIN_MIN; m <= MARGIN_MAX; m += MARGIN_STEP) options.push_back(std::to_string(m));
-      const int cur = (std::clamp<int>(SETTINGS.screenMargin, MARGIN_MIN, MARGIN_MAX) - MARGIN_MIN) / MARGIN_STEP;
-      optionPopup_.show(StrId::STR_SCREEN_MARGIN, options, cur, [](int idx) {
-        SETTINGS.screenMargin = static_cast<uint8_t>(MARGIN_MIN + idx * MARGIN_STEP);
+      const int levelCount = readerLayout::paragraphWidthLevelCount(MARGIN_MIN, MARGIN_MAX, MARGIN_STEP);
+      options.reserve(levelCount);
+      for (int level = 1; level <= levelCount; ++level) {
+        options.push_back(std::to_string(level));
+      }
+      const int currentLevel =
+          readerLayout::paragraphWidthLevelFromScreenMargin(SETTINGS.screenMargin, MARGIN_MIN, MARGIN_MAX, MARGIN_STEP);
+      optionPopup_.show(StrId::STR_PARAGRAPH_WIDTH, options, currentLevel - 1, [](int idx) {
+        const uint8_t selectedMargin = static_cast<uint8_t>(readerLayout::screenMarginAfterParagraphWidthLevelSelection(
+            SETTINGS.screenMargin, idx + 1, MARGIN_MIN, MARGIN_MAX, MARGIN_STEP));
+        if (selectedMargin == SETTINGS.screenMargin) return;
+        SETTINGS.screenMargin = selectedMargin;
         SETTINGS.saveToFile();
       });
       requestUpdate();
@@ -461,8 +607,8 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
       return I18N.get(LINE_SPACING_IDS[v < std::size(LINE_SPACING_IDS) ? v : CrossPointSettings::LINE_SPACING_120]);
     }
     case LayoutRow::ParaIndentation: {
-      const int spaces = std::clamp<int>(SETTINGS.paragraphIndentSpaces, 0, 5);
-      return spaces == 0 ? tr(STR_STATE_OFF) : std::to_string(spaces);
+      const uint8_t spaces = SETTINGS.getParagraphIndentSpaces();
+      return spaces == PARAGRAPH_INDENT_OFF ? tr(STR_STATE_OFF) : std::to_string(spaces);
     }
     case LayoutRow::Alignment: {
       const uint8_t v = SETTINGS.paragraphAlignment;
@@ -476,18 +622,51 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
                                                   : I18N.get(StrId::STR_SPACING_ZERO);
     }
     case LayoutRow::ScreenMargin:
-      return std::to_string(SETTINGS.screenMargin);
+      return std::to_string(readerLayout::paragraphWidthLevelFromScreenMargin(SETTINGS.screenMargin, MARGIN_MIN,
+                                                                              MARGIN_MAX, MARGIN_STEP));
 
     default:
       return "";
   }
 }
 
+TextSettingsActivity::StyleRow TextSettingsActivity::styleRowAt(const int row) const {
+  return row >= 0 && row < static_cast<int>(visibleStyleRows_.size()) ? visibleStyleRows_[row] : StyleRow::Count;
+}
+
+StrId TextSettingsActivity::styleRowNameId(const StyleRow row) const {
+  switch (row) {
+    case StyleRow::Hyphenation:
+      return StrId::STR_HYPHENATION_NO_PREVIEW;
+    case StyleRow::EmbeddedStyle:
+      return StrId::STR_EMBEDDED_STYLE_NO_PREVIEW;
+    case StyleRow::AntiAliasing:
+      return StrId::STR_TEXT_AA_NO_PREVIEW;
+#if CROSSPOINT_VECTOR_FONTS
+    case StyleRow::PublisherFonts:
+      return StrId::STR_PUBLISHER_FONTS;
+#endif
+    default:
+      return StrId::STR_NONE_OPT;
+  }
+}
+
+std::string TextSettingsActivity::styleRowValueText(const StyleRow row) const {
+  switch (row) {
+#if CROSSPOINT_VECTOR_FONTS
+    case StyleRow::PublisherFonts: {
+      const uint8_t index = SETTINGS.publisherFonts < std::size(PUBLISHER_FONTS_IDS) ? SETTINGS.publisherFonts : 0;
+      return I18N.get(PUBLISHER_FONTS_IDS[index]);
+    }
+#endif
+    default:
+      return "";
+  }
+}
+
 void TextSettingsActivity::confirmStyleRow(int row) {
-  switch (static_cast<StyleRow>(row)) {
-    case StyleRow::FocusReading:
-      SETTINGS.focusReadingEnabled = !SETTINGS.focusReadingEnabled;
-      break;
+  const StyleRow selected = styleRowAt(row);
+  switch (selected) {
     case StyleRow::Hyphenation:
       SETTINGS.hyphenationEnabled = !SETTINGS.hyphenationEnabled;
       break;
@@ -497,6 +676,16 @@ void TextSettingsActivity::confirmStyleRow(int row) {
     case StyleRow::AntiAliasing:
       SETTINGS.textAntiAliasing = !SETTINGS.textAntiAliasing;
       break;
+#if CROSSPOINT_VECTOR_FONTS
+    case StyleRow::PublisherFonts:
+      optionPopup_.show(StrId::STR_PUBLISHER_FONTS, PUBLISHER_FONTS_IDS,
+                        static_cast<int>(std::size(PUBLISHER_FONTS_IDS)), SETTINGS.publisherFonts, [](int idx) {
+                          SETTINGS.publisherFonts = static_cast<uint8_t>(idx);
+                          SETTINGS.saveToFile();
+                        });
+      requestUpdate();
+      return;
+#endif
 
     default:
       return;
@@ -505,10 +694,143 @@ void TextSettingsActivity::confirmStyleRow(int row) {
   requestUpdate();
 }
 
+TextSettingsActivity::AssistanceRow TextSettingsActivity::assistanceRowAt(const int row) const {
+  return row >= 0 && row < static_cast<int>(visibleAssistanceRows_.size()) ? visibleAssistanceRows_[row]
+                                                                           : AssistanceRow::Count;
+}
+
+StrId TextSettingsActivity::assistanceRowNameId(const AssistanceRow row) const {
+  switch (row) {
+    case AssistanceRow::FocusReading:
+      return StrId::STR_FOCUS_READING;
+    case AssistanceRow::BionicStrength:
+      return StrId::STR_BIONIC_STRENGTH;
+    case AssistanceRow::ReadingGuidelines:
+      return StrId::STR_READING_GUIDELINES;
+    case AssistanceRow::GuidelinePattern:
+      return StrId::STR_GUIDELINE_PATTERN;
+    case AssistanceRow::GuidelinePosition:
+      return StrId::STR_GUIDELINE_POSITION;
+    case AssistanceRow::LineTracking:
+      return StrId::STR_LINE_TRACKING;
+    case AssistanceRow::LineTrackingButtons:
+      return StrId::STR_LINE_TRACKING_BUTTONS;
+    case AssistanceRow::WidowOrphanControl:
+      return StrId::STR_WIDOW_ORPHAN_CONTROL;
+    case AssistanceRow::Count:
+      return StrId::STR_NONE_OPT;
+  }
+  return StrId::STR_NONE_OPT;
+}
+
+uint8_t TextSettingsActivity::assistanceRowIndentDepth(const AssistanceRow row) const {
+  switch (row) {
+    case AssistanceRow::FocusReading:
+    case AssistanceRow::ReadingGuidelines:
+    case AssistanceRow::LineTracking:
+    case AssistanceRow::WidowOrphanControl:
+      return 1;
+    case AssistanceRow::BionicStrength:
+    case AssistanceRow::GuidelinePattern:
+    case AssistanceRow::GuidelinePosition:
+    case AssistanceRow::LineTrackingButtons:
+      return 2;
+    case AssistanceRow::Count:
+      return 0;
+  }
+  return 0;
+}
+
+std::string TextSettingsActivity::assistanceRowValueText(const AssistanceRow row) const {
+  switch (row) {
+    case AssistanceRow::BionicStrength:
+      return I18N.get(BIONIC_IDS[SETTINGS.bionicReadingStage % std::size(BIONIC_IDS)]);
+    case AssistanceRow::GuidelinePattern: {
+      const uint8_t index =
+          SETTINGS.readingGuidelinePattern < std::size(GUIDELINE_PATTERN_IDS) ? SETTINGS.readingGuidelinePattern : 0;
+      return I18N.get(GUIDELINE_PATTERN_IDS[index]);
+    }
+    case AssistanceRow::GuidelinePosition:
+      return std::to_string(std::clamp<int>(SETTINGS.readingGuidelinePosition, 1, 5));
+    case AssistanceRow::LineTrackingButtons:
+      return I18N.get(SETTINGS.lineTrackingButtonMapping == 0 ? StrId::STR_FRONT_BUTTONS : StrId::STR_SIDE_BUTTONS);
+    default:
+      return "";
+  }
+}
+
+void TextSettingsActivity::confirmAssistanceRow(int row) {
+  switch (assistanceRowAt(row)) {
+    case AssistanceRow::FocusReading:
+      SETTINGS.focusReadingEnabled = !SETTINGS.focusReadingEnabled;
+      rebuildRowItems();
+      activeNav().followOnBuild = true;
+      break;
+    case AssistanceRow::ReadingGuidelines:
+      SETTINGS.readingGuidelinesEnabled = !SETTINGS.readingGuidelinesEnabled;
+      rebuildRowItems();
+      activeNav().followOnBuild = true;
+      break;
+    case AssistanceRow::LineTracking:
+      SETTINGS.lineTrackingEnabled = !SETTINGS.lineTrackingEnabled;
+      rebuildRowItems();
+      activeNav().followOnBuild = true;
+      break;
+    case AssistanceRow::WidowOrphanControl:
+      SETTINGS.widowOrphanControlEnabled = !SETTINGS.widowOrphanControlEnabled;
+      break;
+    case AssistanceRow::BionicStrength:
+      optionPopup_.show(StrId::STR_BIONIC_STRENGTH, BIONIC_IDS, static_cast<int>(std::size(BIONIC_IDS)),
+                        SETTINGS.bionicReadingStage, [this](int idx) {
+                          if (idx < 0 || idx >= static_cast<int>(std::size(BIONIC_IDS))) return;
+                          SETTINGS.bionicReadingStage = static_cast<uint8_t>(idx);
+                          SETTINGS.saveToFile();
+                          requestUpdate();
+                        });
+      requestUpdate();
+      return;
+    case AssistanceRow::GuidelinePattern:
+      optionPopup_.showGuidelinePatterns(I18N.get(StrId::STR_GUIDELINE_PATTERN), GUIDELINE_PATTERN_IDS,
+                                         static_cast<int>(std::size(GUIDELINE_PATTERN_IDS)),
+                                         SETTINGS.readingGuidelinePattern, [this](int idx) {
+                                           if (idx < 0 || idx >= static_cast<int>(GUIDELINE_PATTERN_COUNT)) return;
+                                           SETTINGS.readingGuidelinePattern = static_cast<uint8_t>(idx);
+                                           SETTINGS.saveToFile();
+                                           requestUpdate();
+                                         });
+      requestUpdate();
+      return;
+    case AssistanceRow::GuidelinePosition:
+      optionPopup_.show(I18N.get(StrId::STR_GUIDELINE_POSITION), GUIDELINE_POSITION_VALUES,
+                        static_cast<int>(std::size(GUIDELINE_POSITION_VALUES)),
+                        std::clamp<int>(SETTINGS.readingGuidelinePosition, 1, 5) - 1, [this](int idx) {
+                          if (idx < 0 || idx >= static_cast<int>(std::size(GUIDELINE_POSITION_VALUES))) return;
+                          SETTINGS.readingGuidelinePosition = static_cast<uint8_t>(idx + 1);
+                          SETTINGS.saveToFile();
+                          requestUpdate();
+                        });
+      requestUpdate();
+      return;
+    case AssistanceRow::LineTrackingButtons:
+      optionPopup_.show(StrId::STR_LINE_TRACKING_BUTTONS, LINE_TRACKING_MAPPING_IDS,
+                        static_cast<int>(std::size(LINE_TRACKING_MAPPING_IDS)), SETTINGS.lineTrackingButtonMapping,
+                        [this](int idx) {
+                          if (idx < 0 || idx >= static_cast<int>(std::size(LINE_TRACKING_MAPPING_IDS))) return;
+                          SETTINGS.lineTrackingButtonMapping = static_cast<uint8_t>(idx);
+                          SETTINGS.saveToFile();
+                          requestUpdate();
+                        });
+      requestUpdate();
+      return;
+    case AssistanceRow::Count:
+      return;
+  }
+  SETTINGS.saveToFile();
+  requestUpdate();
+}
+
 bool TextSettingsActivity::styleRowChecked(int row) const {
-  switch (static_cast<StyleRow>(row)) {
-    case StyleRow::FocusReading:
-      return SETTINGS.focusReadingEnabled;
+  switch (styleRowAt(row)) {
     case StyleRow::Hyphenation:
       return SETTINGS.hyphenationEnabled;
     case StyleRow::EmbeddedStyle:
@@ -516,6 +838,21 @@ bool TextSettingsActivity::styleRowChecked(int row) const {
     case StyleRow::AntiAliasing:
       return SETTINGS.textAntiAliasing;
 
+    default:
+      return false;
+  }
+}
+
+bool TextSettingsActivity::assistanceRowChecked(const int row) const {
+  switch (assistanceRowAt(row)) {
+    case AssistanceRow::FocusReading:
+      return SETTINGS.focusReadingEnabled;
+    case AssistanceRow::ReadingGuidelines:
+      return SETTINGS.readingGuidelinesEnabled;
+    case AssistanceRow::LineTracking:
+      return SETTINGS.lineTrackingEnabled;
+    case AssistanceRow::WidowOrphanControl:
+      return !SETTINGS.widowOrphanControlEnabled;
     default:
       return false;
   }
@@ -541,7 +878,9 @@ int TextSettingsActivity::listCount() const {
     case Tab::Layout:
       return static_cast<int>(LayoutRow::Count);
     case Tab::Style:
-      return static_cast<int>(StyleRow::Count);
+      return static_cast<int>(visibleStyleRows_.size());
+    case Tab::ReadingAssistance:
+      return static_cast<int>(visibleAssistanceRows_.size());
 
     default:
       return 0;

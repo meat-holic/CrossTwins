@@ -2,6 +2,8 @@
 #include <HalStorage.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -42,9 +44,30 @@ class PageLine final : public PageElement {
       : PageElement(xPos, yPos), block(std::move(block)) {}
   const TextBlock* getBlock() const { return block.get(); }
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
+  void renderInverted(const GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageLine; }
   static std::unique_ptr<PageLine> deserialize(HalFile& file);
+};
+
+struct PageLineInkBounds {
+  int32_t top = 0;
+  int32_t bottom = 0;
+  int32_t guidelineY = -1;
+};
+
+struct PageRenderAssistance {
+  const PageLineInkBounds* lineInkBounds = nullptr;
+  size_t lineInkBoundsCount = 0;
+  bool guidelinesEnabled = false;
+  bool guidelinePositionsPrepared = false;
+  uint8_t guidelinePattern = 0;
+  uint8_t guidelinePosition = 3;
+  int lineTrackingIndex = -1;
+  int bodyX = 0;
+  int bodyY = 0;
+  int bodyWidth = 0;
+  int bodyHeight = 0;
 };
 
 // New PageImage class
@@ -71,6 +94,10 @@ class PageHorizontalRule final : public PageElement {
       : PageElement(xPos, yPos), width(width), thickness(thickness) {}
 
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
+  bool intersectsY(int top, int bottom, int yOffset) const {
+    return yPos + yOffset < bottom && yPos + yOffset + thickness > top;
+  }
+  int bottomY(int yOffset) const { return yPos + yOffset + thickness; }
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageHorizontalRule; }
   static std::unique_ptr<PageHorizontalRule> deserialize(HalFile& file);
@@ -92,6 +119,8 @@ class PageDropCap final : public PageElement {
   PageDropCap(int32_t fontId, uint16_t scale256, EpdFontFamily::Style style, const char* utf8, int16_t xPos,
               int16_t yPos);
   const char* getText() const { return text; }
+  void inkBounds(const GfxRenderer& renderer, int sectionFontId, int yOffset, int& top, int& bottom) const;
+  void horizontalInkBounds(const GfxRenderer& renderer, int sectionFontId, int xOffset, int& left, int& right) const;
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageDropCap; }
@@ -119,6 +148,7 @@ class PageBorderBox final : public PageElement {
   PageElementTag getTag() const override { return TAG_PageBorderBox; }
   static std::unique_ptr<PageBorderBox> deserialize(HalFile& file);
   void renderBackground(GfxRenderer& renderer, int xOffset, int yOffset) const;
+  int bottomY() const { return yPos + height; }
 };
 
 class Page {
@@ -165,6 +195,17 @@ class Page {
   }
 
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
+  void renderWithAssistance(GfxRenderer& renderer, int fontId, int xOffset, int yOffset,
+                            const PageRenderAssistance& assistance) const;
+  size_t lineCount() const;
+  void prepareGuidelinePositions(const GfxRenderer& renderer, int fontId, int xOffset, int yOffset,
+                                 PageRenderAssistance& assistance, PageLineInkBounds* bounds) const;
+  void fillLineInkBounds(const GfxRenderer& renderer, int fontId, int yOffset, PageLineInkBounds* bounds,
+                         size_t capacity) const;
+  bool conservativeContentBottom(const GfxRenderer& renderer, int fontId, float lineCompression,
+                                 int& contentBottom) const;
+  int bodyLineCount(const GfxRenderer& renderer, int fontId, int xOffset, int yOffset,
+                    const PageRenderAssistance& assistance) const;
   void renderImages(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   void renderWithImagePlaceholders(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   bool serialize(HalFile& file) const;
@@ -181,33 +222,5 @@ class Page {
       return element->getTag() == TAG_PageImage &&
              static_cast<const PageImage&>(*element).getImageBlock().needsDecode();
     });
-  }
-
-  // Get bounding box of all images on the page (union of image rects)
-  // Returns false if no images. Coordinates are relative to page origin.
-  bool getImageBoundingBox(int16_t& outX, int16_t& outY, int16_t& outW, int16_t& outH) const {
-    bool found = false;
-    int16_t minX = INT16_MAX, minY = INT16_MAX, maxX = INT16_MIN, maxY = INT16_MIN;
-    for (const auto& el : elements) {
-      if (el->getTag() == TAG_PageImage) {
-        const auto& img = static_cast<const PageImage&>(*el);
-        int16_t x = img.xPos;
-        int16_t y = img.yPos;
-        int16_t right = x + img.getImageBlock().getWidth();
-        int16_t bottom = y + img.getImageBlock().getHeight();
-        minX = std::min(minX, x);
-        minY = std::min(minY, y);
-        maxX = std::max(maxX, right);
-        maxY = std::max(maxY, bottom);
-        found = true;
-      }
-    }
-    if (found) {
-      outX = minX;
-      outY = minY;
-      outW = maxX - minX;
-      outH = maxY - minY;
-    }
-    return found;
   }
 };

@@ -1,4 +1,4 @@
-add_executable(MinimalHomeLayoutTest MinimalHomeLayoutTest.cpp)
+add_executable(MinimalHomeLayoutTest MinimalHomeLayoutTest.cpp MinimalBackgroundDitherTest.cpp)
 
 target_link_libraries(MinimalHomeLayoutTest PRIVATE
   crosspoint_test_common

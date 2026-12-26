@@ -15,6 +15,7 @@
 #include "activities/browser/OpdsBookBrowserActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 #include "util/OpdsFilename.h"
 
 namespace fui = freeink::ui;
@@ -39,6 +40,8 @@ StrId opdsFormatLabel(uint8_t format) {
       return StrId::STR_FMT_TITLE_AUTHOR;
     case static_cast<uint8_t>(OpdsFilenameFormat::TitleOnly):
       return StrId::STR_FMT_TITLE;
+    case static_cast<uint8_t>(OpdsFilenameFormat::ServerFilename):
+      return StrId::STR_FMT_SERVER_FILENAME;
     default:
       return StrId::STR_FMT_AUTHOR_TITLE;
   }
@@ -172,7 +175,7 @@ void OpdsServerListActivity::handleSelection() {
   // "Filename format": picker like every other multi-option setting.
   if (nav.selected == serverCount + 2) {
     static constexpr StrId formatLabels[] = {StrId::STR_FMT_AUTHOR_TITLE, StrId::STR_FMT_TITLE_AUTHOR,
-                                             StrId::STR_FMT_TITLE};
+                                             StrId::STR_FMT_TITLE, StrId::STR_FMT_SERVER_FILENAME};
     optionPopup.show(StrId::STR_OPDS_FILENAME_FORMAT, formatLabels, static_cast<int>(OpdsFilenameFormat::Count),
                      SETTINGS.opdsFilenameFormat, [this](int idx) {
                        SETTINGS.opdsFilenameFormat = static_cast<uint8_t>(idx);
@@ -236,7 +239,10 @@ void OpdsServerListActivity::buildScreen(UiScreen& screen) {
 }
 
 void OpdsServerListActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(
+          renderer, mappedInput,
+          Windows31Theme::isActive() ? OptionPopup::ChromeStyle::Windows31 : OptionPopup::ChromeStyle::ThemeDefault))
+    return;
 
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
   // indicator; the rest of the screen renders through the base skeleton.

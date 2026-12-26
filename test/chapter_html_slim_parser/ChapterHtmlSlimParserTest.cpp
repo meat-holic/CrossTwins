@@ -2,23 +2,31 @@
 #include <Epub/Page.h>
 #include <Epub/converters/ImageDimsProbe.h>
 #include <GfxRenderer.h>
+#include <GuidelinePattern.h>
+#include <Epub/ReaderRenderSpec.h>
+#include <Txt/TxtToHtml.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "../../src/activities/reader/LineTrackingNavigation.h"
+#include "../../src/activities/reader/VerticalBalance.h"
 #include "src/ReaderFontSizes.h"
 #include "src/activities/settings/TextSettingsPreview.h"
 #include "src/clippings/ClippingText.h"
 #include "src/util/ParagraphIndentMigration.h"
+#include "test/ScopedTempDir.h"
 
 #define class struct
 #define private public
@@ -66,6 +74,7 @@ class ChapterHtmlSlimParserTest : public ::testing::TestWithParam<const char*> {
                                static_cast<uint16_t>(renderer.getScreenHeight()),
                                false,
                                false,
+                               true,
                                {},
                                true,
                                "",
@@ -82,15 +91,14 @@ class ChapterHtmlSlimParserTest : public ::testing::TestWithParam<const char*> {
   // clipping does: '\n' at a paragraph start, ' ' across a source gap, nothing otherwise.
   std::string parseToParagraphText(const std::string& body) {
     const std::string html = "<html><body>" + body + "</body></html>";
-    const std::string testId = std::to_string(std::hash<std::string>{}(html));
-    const auto tempDir = std::filesystem::temp_directory_path();
-    filepath = (tempDir / ("crosspoint-clipping-paragraphs-" + testId + ".xhtml")).string();
+    const ScopedTempDir tempDir;
+    filepath = (tempDir.path() / "clipping-paragraphs.xhtml").string();
     {
       HalFile file;
       EXPECT_TRUE(file.open(filepath.c_str(), "wb"));
       EXPECT_EQ(file.write(html.data(), html.size()), html.size());
     }
-    const auto cachePath = (tempDir / ("crosspoint-clipping-paragraphs-" + testId + ".bin")).string();
+    const auto cachePath = (tempDir.path() / "clipping-paragraphs.bin").string();
     std::string selected;
     uint32_t previousEnd = 0;
     bool paragraphStartPending = false;
@@ -121,8 +129,6 @@ class ChapterHtmlSlimParserTest : public ::testing::TestWithParam<const char*> {
     };
     parser.paragraphIndentSpaces = 0;
     EXPECT_TRUE(parser.parseAndBuildPages());
-    std::filesystem::remove(filepath);
-    std::filesystem::remove(cachePath);
     return selected;
   }
 };
@@ -180,8 +186,8 @@ TEST_F(ChapterHtmlSlimParserTest, StreamsGifDimensionsWithoutExtractingPayload) 
   parser.epub = std::make_shared<Epub>();
   parser.epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0};
   parser.imageRendering = 0;
-  const auto imagePath = std::filesystem::temp_directory_path() / "crosspoint-gif-probe-0.gif";
-  std::filesystem::remove(imagePath);
+  const ScopedTempDir tempDir;
+  const auto imagePath = tempDir.path() / "gif-probe-0.gif";
   parser.imageBasePath = imagePath.string().substr(0, imagePath.string().size() - 5);
   Epub::enableGifProbeForTest = true;
   const char* attrs[] = {"src", "probe.gif", nullptr};
@@ -190,7 +196,6 @@ TEST_F(ChapterHtmlSlimParserTest, StreamsGifDimensionsWithoutExtractingPayload) 
   EXPECT_EQ(parser.epub->headerProbes, 1u);
   EXPECT_EQ(parser.epub->fullExtractions, 0u);
   EXPECT_FALSE(std::filesystem::exists(imagePath));
-  std::filesystem::remove(imagePath);
 }
 
 TEST_F(ChapterHtmlSlimParserTest, AbandonedLayoutStopsExtractingLines) {
@@ -211,12 +216,11 @@ TEST_F(ChapterHtmlSlimParserTest, AbandonedLayoutStopsExtractingLines) {
 class ParserStopTest : public ChapterHtmlSlimParserTest {};
 
 TEST_P(ParserStopTest, PageCallbackStopsParsingAndClosesFile) {
-  std::string testName = testing::UnitTest::GetInstance()->current_test_info()->name();
-  std::replace(testName.begin(), testName.end(), '/', '-');
-  filepath = (std::filesystem::temp_directory_path() / ("crosspoint-parser-stop-" + testName + ".xhtml")).string();
   std::string html = "<html><body>";
   for (int i = 0; i < 100; ++i) html += GetParam();
   html += "</body></html>";
+  const ScopedTempDir tempDir;
+  filepath = (tempDir.path() / "parser-stop.xhtml").string();
   {
     HalFile file;
     ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
@@ -238,7 +242,6 @@ TEST_P(ParserStopTest, PageCallbackStopsParsingAndClosesFile) {
   EXPECT_EQ(renderer.fontPreparations, fontPreparationsAtStop);
   EXPECT_EQ(parser.xmlParser_, nullptr);
   EXPECT_FALSE(parser.parseFile_.isOpen());
-  std::filesystem::remove(filepath);
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -331,21 +334,22 @@ TEST_F(ChapterHtmlSlimParserTest, UnequalTableCellsAndRubySurvivePageBreaks) {
 TEST(ReaderFontSizes, BuiltinVariantsStayInFamilyAndRespectSizeBounds) {
   ASSERT_EQ(std::size(BUILTIN_READER_POINT_SIZES), 1u);
   EXPECT_EQ(BUILTIN_READER_POINT_SIZES[0], 10);
-  EXPECT_EQ(builtinReaderFontVariant(UI_FONT_ID, 1.0f), UI_FONT_ID);
-  EXPECT_EQ(builtinReaderFontVariant(UI_FONT_ID, 0.5f), UI_FONT_ID);
-  EXPECT_EQ(builtinReaderFontVariant(UI_FONT_ID, 3.0f), UI_FONT_ID);
+  EXPECT_EQ(builtinReaderFontVariant(UI_FONT_ID, 1.0f), 0);
+  EXPECT_EQ(builtinReaderFontVariant(BUILTIN_READER_FONT_ID, 1.0f), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(builtinReaderFontVariant(BUILTIN_READER_FONT_ID, 0.5f), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(builtinReaderFontVariant(BUILTIN_READER_FONT_ID, 3.0f), BUILTIN_READER_FONT_ID);
   EXPECT_EQ(builtinReaderFontVariant(12345, 2.0f), 0);
 }
 
 TEST_F(ChapterHtmlSlimParserTest, BlockFontScaleUsesProviderAndFallsBackToBodyFont) {
   installBuiltinVariants(renderer);
-  renderer.fontMap.emplace(UI_FONT_ID, EpdFontFamily(10, nullptr));
-  parser.fontId = UI_FONT_ID;
-  EXPECT_EQ(parser.fontIdForScale(1.0f), UI_FONT_ID);
-  EXPECT_EQ(parser.fontIdForScale(2.0f), UI_FONT_ID);
-  EXPECT_EQ(parser.fontIdForScale(0.5f), UI_FONT_ID);
-  EXPECT_EQ(parser.fontIdForScale(0.96f), UI_FONT_ID);
-  EXPECT_EQ(parser.fontIdForScale(1.04f), UI_FONT_ID);
+  renderer.fontMap.emplace(BUILTIN_READER_FONT_ID, EpdFontFamily(10, nullptr));
+  parser.fontId = BUILTIN_READER_FONT_ID;
+  EXPECT_EQ(parser.fontIdForScale(1.0f), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(parser.fontIdForScale(2.0f), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(parser.fontIdForScale(0.5f), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(parser.fontIdForScale(0.96f), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(parser.fontIdForScale(1.04f), BUILTIN_READER_FONT_ID);
   parser.fontId = 54321;  // family not registered with the renderer
   EXPECT_EQ(parser.fontIdForScale(2.0f), 54321);
   parser.fontId = 12345;  // SD or vector font: never rescaled
@@ -358,7 +362,7 @@ TEST(FontVariantProvider, NearUnitScalesKeepBaseFontWithoutResolving) {
                                  ++*static_cast<int*>(ctx);
                                  return 42;
                                }};
-  for (const int font : {UI_FONT_ID, 7}) {
+  for (const int font : {BUILTIN_READER_FONT_ID, 7}) {
     for (const float scale : {0.96f, 0.99f, 1.0f, 1.04f}) EXPECT_EQ(provider.resolveFont(font, scale), font);
   }
   EXPECT_EQ(calls, 0);
@@ -367,11 +371,11 @@ TEST(FontVariantProvider, NearUnitScalesKeepBaseFontWithoutResolving) {
 }
 
 TEST_F(ChapterHtmlSlimParserTest, BuiltinFontSelectionDelegatesToInstalledProvider) {
-  parser.fontId = UI_FONT_ID;
+  parser.fontId = BUILTIN_READER_FONT_ID;
   int calls = 0;
   renderer.setFontVariantProvider({&calls, [](void* ctx, const int fontId, const float scale) {
                                      ++*static_cast<int*>(ctx);
-                                     EXPECT_EQ(fontId, UI_FONT_ID);
+                                     EXPECT_EQ(fontId, BUILTIN_READER_FONT_ID);
                                      EXPECT_FLOAT_EQ(scale, 0.8f);
                                      return 42;
                                    }});
@@ -380,7 +384,7 @@ TEST_F(ChapterHtmlSlimParserTest, BuiltinFontSelectionDelegatesToInstalledProvid
 }
 
 TEST_F(ChapterHtmlSlimParserTest, MissingVariantProviderFallsBackToBodyFont) {
-  parser.fontId = UI_FONT_ID;
+  parser.fontId = BUILTIN_READER_FONT_ID;
   EXPECT_EQ(renderer.resolveFontVariant(parser.fontId, 2.0f), 0);
   EXPECT_EQ(parser.fontIdForScale(2.0f), parser.fontId);
   EXPECT_EQ(parser.fontIdForScale(0.96f), parser.fontId);
@@ -410,7 +414,8 @@ TEST_F(ChapterHtmlSlimParserTest, BlockFontScaleInheritsAndUsesHeadingDefaults) 
 }
 
 TEST_F(ChapterHtmlSlimParserTest, PageImageDeserializeRejectsMissingImageBlock) {
-  const auto path = (std::filesystem::temp_directory_path() / "crosspoint-missing-image-cache.bin").string();
+  const ScopedTempDir tempDir;
+  const auto path = (tempDir.path() / "missing-image-cache.bin").string();
   {
     HalFile output;
     ASSERT_TRUE(output.open(path.c_str(), "wb"));
@@ -470,6 +475,30 @@ TEST_F(ChapterHtmlSlimParserTest, HeaderWithHiddenAttributeShouldBeSkipped) {
   ASSERT_EQ(parser.partWordBufferIndex, 0);
 }
 
+TEST_F(ChapterHtmlSlimParserTest, HeadingBlocksAreNotHyphenated) {
+  const XML_Char* noAttributes[] = {nullptr};
+  parser.hyphenationEnabled = true;
+
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "h2", noAttributes);
+  ChapterHtmlSlimParser::characterData(&parser, "Title ", 6);
+  ASSERT_NE(parser.currentTextBlock, nullptr);
+  EXPECT_FALSE(parser.currentTextBlock->isHyphenationEnabled());
+  // A line break inside the heading starts another block of the same heading.
+  ChapterHtmlSlimParser::startElement(&parser, "br", noAttributes);
+  ChapterHtmlSlimParser::endElement(&parser, "br");
+  ChapterHtmlSlimParser::characterData(&parser, "More ", 5);
+  EXPECT_FALSE(parser.currentTextBlock->isHyphenationEnabled());
+  ChapterHtmlSlimParser::endElement(&parser, "h2");
+
+  ChapterHtmlSlimParser::startElement(&parser, "p", noAttributes);
+  ChapterHtmlSlimParser::characterData(&parser, "Body ", 5);
+  ASSERT_NE(parser.currentTextBlock, nullptr);
+  EXPECT_TRUE(parser.currentTextBlock->isHyphenationEnabled());
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+  parser.abortParse();
+}
+
 TEST_F(ChapterHtmlSlimParserTest, SpanWithHiddenAttributeShouldBeSkipped) {
   const XML_Char* attributes[] = {"hidden", "hidden", nullptr};
 
@@ -517,6 +546,166 @@ TEST_F(ChapterHtmlSlimParserTest, SmallCapsSpanMarksWordsWithoutChangingText) {
   EXPECT_NE(block.wordStyle(1) & EpdFontFamily::SMALL_CAPS, 0);
   EXPECT_FALSE(block.wordHasDiscretionaryHyphen(1));  // shares the style byte's high bit
   EXPECT_EQ(block.wordStyle(2) & EpdFontFamily::SMALL_CAPS, 0);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, TextTransformChangesStoredText) {
+  const XML_Char* upper[] = {"style", "text-transform: uppercase", nullptr};
+  const XML_Char* cap[] = {"style", "text-transform: capitalize", nullptr};
+  const XML_Char* lower[] = {"style", "text-transform: lowercase", nullptr};
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "p", upper);  // block-level, inherited by its text
+  ChapterHtmlSlimParser::characterData(&parser, "Dungeon caf\xc3\xa9 ", 14);
+  ChapterHtmlSlimParser::startElement(&parser, "span", cap);
+  ChapterHtmlSlimParser::characterData(&parser, "\xe2\x80\x9cthe end ", 11);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::startElement(&parser, "span", lower);
+  ChapterHtmlSlimParser::characterData(&parser, "QUIET", 5);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::characterData(&parser, "ly", 2);  // same word, back to uppercase
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+
+  ASSERT_NE(parser.currentPage, nullptr);
+  const auto& block = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
+  ASSERT_EQ(block.wordCount(), 6);
+  EXPECT_STREQ(block.wordText(0), "DUNGEON");
+  EXPECT_STREQ(block.wordText(1), "CAF\xc3\x89");
+  EXPECT_STREQ(block.wordText(2), "\xe2\x80\x9cThe");  // the opening quote is skipped
+  EXPECT_STREQ(block.wordText(3), "End");
+  EXPECT_STREQ(block.wordText(4), "quiet");
+  EXPECT_STREQ(block.wordText(5), "LY");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, TextTransformHandlesGreekCapitals) {
+  const XML_Char* cap[] = {"style", "text-transform: capitalize", nullptr};
+  const XML_Char* lower[] = {"style", "text-transform: lowercase", nullptr};
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "span", cap);
+  ChapterHtmlSlimParser::characterData(&parser, "\xce\x91\xce\xb2\xce\xb3 ", 7);  // Αβγ stays as it is
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::startElement(&parser, "span", lower);
+  ChapterHtmlSlimParser::characterData(&parser, "\xce\x91\xce\x92\xce\x93", 6);  // ΑΒΓ -> αβγ
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+
+  ASSERT_NE(parser.currentPage, nullptr);
+  const auto& block = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
+  ASSERT_EQ(block.wordCount(), 2);
+  EXPECT_STREQ(block.wordText(0), "\xce\x91\xce\xb2\xce\xb3");
+  EXPECT_STREQ(block.wordText(1), "\xce\xb1\xce\xb2\xce\xb3");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, TextTransformHandlesExtendedCyrillicAccentedGreekAndUnmappedLetters) {
+  const XML_Char* cap[] = {"style", "text-transform: capitalize", nullptr};
+  const XML_Char* lower[] = {"style", "text-transform: lowercase", nullptr};
+  const XML_Char* upper[] = {"style", "text-transform: uppercase", nullptr};
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "span", cap);
+  // Європа, Ένα, ßabc must keep their second letter lowercase.
+  ChapterHtmlSlimParser::characterData(
+      &parser,
+      "\xd0\x84\xd0\xb2\xd1\x80\xd0\xbe\xd0\xbf\xd0\xb0 \xce\x88\xce\xbd\xce\xb1 \xc3\x9f"
+      "abc ",
+      26);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::startElement(&parser, "span", lower);
+  // ЄВРОПА, Ґ, ΆΝΘΡΩΠΟΣ -> європа, ґ, άνθρωπος.
+  ChapterHtmlSlimParser::characterData(&parser,
+                                       "\xd0\x84\xd0\x92\xd0\xa0\xd0\x9e\xd0\x9f\xd0\x90 \xd2\x90 "
+                                       "\xce\x86\xce\x9d\xce\x98\xce\xa1\xce\xa9\xce\xa0\xce\x9f\xce\xa3 ",
+                                       33);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::startElement(&parser, "span", upper);
+  // європа, ґ, ελλάδα -> ЄВРОПА, Ґ, ΕΛΛΆΔΑ.
+  ChapterHtmlSlimParser::characterData(
+      &parser,
+      "\xd1\x94\xd0\xb2\xd1\x80\xd0\xbe\xd0\xbf\xd0\xb0 \xd2\x91 \xce\xb5\xce\xbb\xce\xbb\xce\xac\xce\xb4\xce\xb1", 28);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+
+  ASSERT_NE(parser.currentPage, nullptr);
+  const auto& block = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
+  ASSERT_EQ(block.wordCount(), 9);
+  EXPECT_STREQ(block.wordText(0), "\xd0\x84\xd0\xb2\xd1\x80\xd0\xbe\xd0\xbf\xd0\xb0");
+  EXPECT_STREQ(block.wordText(1), "\xce\x88\xce\xbd\xce\xb1");
+  EXPECT_STREQ(block.wordText(2),
+               "\xc3\x9f"
+               "abc");
+  EXPECT_STREQ(block.wordText(3), "\xd1\x94\xd0\xb2\xd1\x80\xd0\xbe\xd0\xbf\xd0\xb0");
+  EXPECT_STREQ(block.wordText(4), "\xd2\x91");
+  EXPECT_STREQ(block.wordText(5), "\xce\xac\xce\xbd\xce\xb8\xcf\x81\xcf\x89\xcf\x80\xce\xbf\xcf\x83");
+  EXPECT_STREQ(block.wordText(6), "\xd0\x84\xd0\x92\xd0\xa0\xd0\x9e\xd0\x9f\xd0\x90");
+  EXPECT_STREQ(block.wordText(7), "\xd2\x90");
+  EXPECT_STREQ(block.wordText(8), "\xce\x95\xce\x9b\xce\x9b\xce\x86\xce\x94\xce\x91");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, CapitalizeHandlesNoBreakSpacesNonePrefixAndPostTableText) {
+  const XML_Char* cap[] = {"style", "text-transform: capitalize", nullptr};
+  const XML_Char* none[] = {"style", "text-transform: none", nullptr};
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "div", cap);
+  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlSlimParser::characterData(&parser,
+                                       "chapter\xc2\xa0one\xe2\x80\xaf"
+                                       "two ",
+                                       20);
+  ChapterHtmlSlimParser::startElement(&parser, "span", none);
+  ChapterHtmlSlimParser::characterData(&parser, "foo", 3);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::characterData(&parser, "bar", 3);
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+  ChapterHtmlSlimParser::startElement(&parser, "table", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "tr", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "td", nullptr);
+  ChapterHtmlSlimParser::characterData(&parser, "cell", 4);
+  ChapterHtmlSlimParser::endElement(&parser, "td");
+  ChapterHtmlSlimParser::endElement(&parser, "tr");
+  ChapterHtmlSlimParser::endElement(&parser, "table");
+  ChapterHtmlSlimParser::characterData(&parser, "after", 5);
+  ChapterHtmlSlimParser::endElement(&parser, "div");
+  parser.makePages();
+
+  ASSERT_NE(parser.currentPage, nullptr);
+  std::vector<std::vector<std::string>> lines;
+  for (const auto& element : parser.currentPage->elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+    std::vector<std::string> words;
+    for (int i = 0; i < block.wordCount(); ++i) words.emplace_back(block.wordText(i));
+    lines.push_back(std::move(words));
+  }
+  EXPECT_EQ(lines, (std::vector<std::vector<std::string>>{
+                       {"Chapter", " ", "One", " ", "Two", "foo", "bar"},
+                       {"Cell"},
+                       {"After"},
+                   }));
+}
+
+TEST_F(ChapterHtmlSlimParserTest, CapitalizeRestartsAfterPreservedSpaces) {
+  const XML_Char* pre[] = {"style", "white-space: pre; text-transform: capitalize", nullptr};
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "p", pre);
+  ChapterHtmlSlimParser::characterData(&parser, "one two", 7);
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+
+  ASSERT_NE(parser.currentPage, nullptr);
+  const auto& block = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
+  std::string text;
+  for (int i = 0; i < block.wordCount(); ++i) text += block.wordText(i);
+  EXPECT_EQ(text, "One Two");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, SmallCapsCompanionFontMetricsArePrepared) {
+  renderer.sdFont = true;
+  renderer.smallCapsCompanion = 77;
+  ParsedText text;
+  for (int i = 0; i < 3; ++i) text.addWord("abcdefghi", EpdFontFamily::SMALL_CAPS);
+  size_t lines = 0;
+  text.layoutAndExtractLines(renderer, 0, 480, [&](std::unique_ptr<TextBlock>, auto) { ++lines; });
+  EXPECT_EQ(lines, 1u);
+  // The companion's capitals were measured from its prepared advances, not from SD.
+  EXPECT_EQ(renderer.coldMeasurements, 0u);
 }
 
 TEST_F(ChapterHtmlSlimParserTest, SmallCapsMetricsArePreparedForEachInlineFont) {
@@ -591,6 +780,7 @@ TEST_F(ChapterPageBreakTest, ContainerBreaksOnceBeforeItsFirstChild) {
 class ChapterBlockDecorationTest : public ChapterHtmlSlimParserTest {
  protected:
   std::vector<std::unique_ptr<Page>> pages;
+  ScopedTempDir cssDir;
   void SetUp() override {
     ChapterHtmlSlimParserTest::SetUp();
     parser.completePageFn = [this](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t) {
@@ -606,6 +796,17 @@ class ChapterBlockDecorationTest : public ChapterHtmlSlimParserTest {
     ChapterHtmlSlimParser::characterData(&parser, value.c_str(), static_cast<int>(value.size()));
   }
   void close(const char* tag) { ChapterHtmlSlimParser::endElement(&parser, tag); }
+  void loadFirstLineCss(const std::string& css) {
+    const auto cssPath = (cssDir.path() / "first-line.css").string();
+    {
+      HalFile output;
+      ASSERT_TRUE(output.open(cssPath.c_str(), "wb"));
+      output.write(css.data(), css.size());
+    }
+    HalFile input;
+    ASSERT_TRUE(input.open(cssPath.c_str(), "rb"));
+    ASSERT_EQ(cssParser.loadFromStream(input), CssParser::ParseResult::Complete);
+  }
   static std::string words(int count) {
     std::string result;
     for (int i = 0; i < count; ++i) result += "word ";
@@ -882,7 +1083,8 @@ TEST_F(ChapterBlockDecorationTest, InheritUsesSemanticParentEmphasisAndRestoresS
 }
 
 TEST_F(ChapterBlockDecorationTest, FontInheritanceUsesWinningCssRuleBeforeInlineOverride) {
-  const auto path = (std::filesystem::temp_directory_path() / "crosspoint-font-inheritance.css").string();
+  const ScopedTempDir tempDir;
+  const auto path = (tempDir.path() / "font-inheritance.css").string();
   {
     HalFile output;
     ASSERT_TRUE(output.open(path.c_str(), "wb"));
@@ -897,7 +1099,6 @@ TEST_F(ChapterBlockDecorationTest, FontInheritanceUsesWinningCssRuleBeforeInline
     ASSERT_TRUE(input.open(path.c_str(), "rb"));
     ASSERT_EQ(cssParser.loadFromStream(input), CssParser::ParseResult::Complete);
   }
-  std::filesystem::remove(path);
   open("body", "font-weight:normal;font-style:normal");
   const XML_Char* inherited[] = {"id", "inherited", "class", "inherited", nullptr};
   ChapterHtmlSlimParser::startElement(&parser, "p", inherited);
@@ -954,6 +1155,36 @@ TEST_F(ChapterBlockDecorationTest, FloatedLeadingSpanBecomesDropCap) {
   EXPECT_EQ(lines[2]->xPos, lines[0]->xPos);
   EXPECT_EQ(lines[3]->xPos, 0);
   EXPECT_STREQ(static_cast<const PageLine*>(lines[0])->getBlock()->wordText(0), "he");
+}
+
+TEST_F(ChapterBlockDecorationTest, DropCapAppliesTextTransformAndAdvancesCapitalize) {
+  open("p", "text-transform: capitalize");
+  open("span", "float: left; font-size: 3em");
+  text("t");
+  close("span");
+  text("he " + words(30));
+  close("p");
+
+  open("p", "text-transform: uppercase");
+  open("span", "float: left; font-size: 3em");
+  text("t");
+  close("span");
+  text("he " + words(30));
+  close("p");
+
+  const auto caps = elementsWithTag(TAG_PageDropCap);
+  ASSERT_EQ(caps.size(), 2u);
+  EXPECT_STREQ(static_cast<const PageDropCap*>(caps[0])->getText(), "T");
+  EXPECT_STREQ(static_cast<const PageDropCap*>(caps[1])->getText(), "T");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_GE(lines.size(), 2u);
+  EXPECT_STREQ(static_cast<const PageLine*>(lines[0])->getBlock()->wordText(0), "he");
+  bool sawUpperHe = false;
+  for (const auto* line : lines) {
+    const auto& block = *static_cast<const PageLine*>(line)->getBlock();
+    if (block.wordCount() > 0 && strcmp(block.wordText(0), "HE") == 0) sawUpperHe = true;
+  }
+  EXPECT_TRUE(sawUpperHe);
 }
 
 TEST_F(ChapterTightSpacingTest, TightDropCapMovesWithAllSpannedLines) {
@@ -1125,7 +1356,8 @@ TEST_F(ChapterBlockDecorationTest, MultiWordSpanStaysText) {
 }
 
 TEST_F(ChapterBlockDecorationTest, FirstLetterRuleCapturesQuoteAndLetter) {
-  const auto cssPath = (std::filesystem::temp_directory_path() / "crosspoint-first-letter.css").string();
+  const ScopedTempDir tempDir;
+  const auto cssPath = (tempDir.path() / "first-letter.css").string();
   {
     HalFile output;
     ASSERT_TRUE(output.open(cssPath.c_str(), "wb"));
@@ -1147,8 +1379,157 @@ TEST_F(ChapterBlockDecorationTest, FirstLetterRuleCapturesQuoteAndLetter) {
   const auto caps = elementsWithTag(TAG_PageDropCap);
   ASSERT_EQ(caps.size(), 1u);
   EXPECT_STREQ(static_cast<const PageDropCap*>(caps[0])->getText(), "\xe2\x80\x9cI");
-  input.close();
-  std::filesystem::remove(cssPath);
+}
+
+TEST_F(ChapterBlockDecorationTest, FirstLineRuleSetsOnlyTheFirstLineInSmallCaps) {
+  const ScopedTempDir tempDir;
+  const auto cssPath = (tempDir.path() / "first-line.css").string();
+  {
+    HalFile output;
+    ASSERT_TRUE(output.open(cssPath.c_str(), "wb"));
+    const std::string css = "p.lead:first-line { font-variant: small-caps; }";
+    output.write(css.data(), css.size());
+  }
+  HalFile input;
+  ASSERT_TRUE(input.open(cssPath.c_str(), "rb"));
+  ASSERT_EQ(cssParser.loadFromStream(input), CssParser::ParseResult::Complete);
+
+  const XML_Char* attributes[] = {"class", "lead", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "p", attributes);
+  text(words(40));
+  close("p");
+  open("p", nullptr);
+  text(words(40));
+  close("p");
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_GE(lines.size(), 4u);
+  const auto smallCaps = [](const PageElement* line, const size_t word) {
+    return (static_cast<const PageLine*>(line)->getBlock()->wordStyle(word) & EpdFontFamily::SMALL_CAPS) != 0;
+  };
+  const auto& first = *static_cast<const PageLine*>(lines[0])->getBlock();
+  for (size_t i = 0; i < first.wordCount(); ++i) EXPECT_TRUE(smallCaps(lines[0], i)) << i;
+  for (size_t line = 1; line < lines.size(); ++line) EXPECT_FALSE(smallCaps(lines[line], 0)) << line;
+}
+
+TEST_F(ChapterBlockDecorationTest, EmptyFirstLineElementDoesNotStyleTheNextParagraph) {
+  const ScopedTempDir tempDir;
+  const auto cssPath = (tempDir.path() / "first-line.css").string();
+  {
+    HalFile output;
+    ASSERT_TRUE(output.open(cssPath.c_str(), "wb"));
+    const std::string css = "p.lead:first-line { font-variant: small-caps; }";
+    output.write(css.data(), css.size());
+  }
+  HalFile input;
+  ASSERT_TRUE(input.open(cssPath.c_str(), "rb"));
+  ASSERT_EQ(cssParser.loadFromStream(input), CssParser::ParseResult::Complete);
+
+  const XML_Char* attributes[] = {"class", "lead", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "p", attributes);
+  close("p");
+  open("p", nullptr);
+  text(words(40));
+  close("p");
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_FALSE(lines.empty());
+  const auto& first = *static_cast<const PageLine*>(lines[0])->getBlock();
+  EXPECT_EQ(first.wordStyle(0) & EpdFontFamily::SMALL_CAPS, 0);
+}
+
+TEST_F(ChapterBlockDecorationTest, FirstLineBreaksWithCompanionFontWidths) {
+  renderer.smallCapsCompanion = 77;
+  renderer.smallCapsAdvance = 12;
+  loadFirstLineCss("p.lead:first-line { font-variant: small-caps; }");
+
+  const XML_Char* attributes[] = {"class", "lead", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "p", attributes);
+  text(words(40));
+  close("p");
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_GE(lines.size(), 3u);
+  // 480 px: "word" is 48 px in small caps (9 fit with 4 px spaces) and 32 px unstyled (13 fit).
+  const auto& first = *static_cast<const PageLine*>(lines[0])->getBlock();
+  const auto& second = *static_cast<const PageLine*>(lines[1])->getBlock();
+  EXPECT_EQ(first.wordCount(), 9);
+  for (size_t i = 0; i < first.wordCount(); ++i) EXPECT_NE(first.wordStyle(i) & EpdFontFamily::SMALL_CAPS, 0) << i;
+  EXPECT_EQ(second.wordCount(), 13);
+  for (size_t i = 0; i < second.wordCount(); ++i) EXPECT_EQ(second.wordStyle(i) & EpdFontFamily::SMALL_CAPS, 0) << i;
+}
+
+TEST_F(ChapterBlockDecorationTest, FirstLineVariantNormalOverridesContainer) {
+  loadFirstLineCss(
+      "div.lead:first-line { font-variant: small-caps; }\n"
+      "p.plain:first-line { font-variant: normal; }");
+
+  const XML_Char* lead[] = {"class", "lead", nullptr};
+  const XML_Char* plain[] = {"class", "plain", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "div", lead);
+  ChapterHtmlSlimParser::startElement(&parser, "p", plain);
+  text(words(4));
+  close("p");
+  close("div");
+  ChapterHtmlSlimParser::startElement(&parser, "div", lead);
+  open("p", nullptr);
+  text(words(4));
+  close("p");
+  close("div");
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  // An explicit normal clears the container's small caps; without one they carry through.
+  EXPECT_EQ(static_cast<const PageLine*>(lines[0])->getBlock()->wordStyle(0) & EpdFontFamily::SMALL_CAPS, 0);
+  EXPECT_NE(static_cast<const PageLine*>(lines[1])->getBlock()->wordStyle(0) & EpdFontFamily::SMALL_CAPS, 0);
+}
+
+// A drop cap draws codepoints one by one; Indic text must shape as a whole word.
+TEST_F(ChapterBlockDecorationTest, IndicFloatedSpanStaysText) {
+  open("p", nullptr);
+  open("span", "float: left; font-size: 3em");
+  text("\xe0\xa6\x95\xe0\xa6\xbf");  // কি: the pre-base vowel sign draws before its consonant
+  close("span");
+  text("\xe0\xa6\x9b\xe0\xa7\x81 " + words(40));  // ছু
+  close("p");
+
+  EXPECT_TRUE(elementsWithTag(TAG_PageDropCap).empty());
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_FALSE(lines.empty());
+  EXPECT_EQ(lines[0]->xPos, 0);
+  EXPECT_STREQ(static_cast<const PageLine*>(lines[0])->getBlock()->wordText(0), "\xe0\xa6\x95\xe0\xa6\xbf");
+}
+
+TEST_F(ChapterBlockDecorationTest, IndicFirstLetterRuleKeepsQuoteAndClusterInWord) {
+  const ScopedTempDir tempDir;
+  const auto cssPath = (tempDir.path() / "first-letter-indic.css").string();
+  {
+    HalFile output;
+    ASSERT_TRUE(output.open(cssPath.c_str(), "wb"));
+    const std::string css = "p.opening::first-letter { initial-letter: 2; }";
+    output.write(css.data(), css.size());
+  }
+  HalFile input;
+  ASSERT_TRUE(input.open(cssPath.c_str(), "rb"));
+  ASSERT_EQ(cssParser.loadFromStream(input), CssParser::ParseResult::Complete);
+
+  open("body", nullptr);
+  open("p", nullptr);
+  text("Before here");
+  close("p");
+  const XML_Char* attributes[] = {"class", "opening", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "p", attributes);
+  text("\xe2\x80\x9c\xe0\xa6\x95\xe0\xa6\xbf " + words(40));  // “কি
+  close("p");
+
+  EXPECT_TRUE(elementsWithTag(TAG_PageDropCap).empty());
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_GE(lines.size(), 2u);
+  const auto& before = *static_cast<const PageLine*>(lines[0])->getBlock();
+  const auto& opening = *static_cast<const PageLine*>(lines[1])->getBlock();
+  EXPECT_STREQ(opening.wordText(0), "\xe2\x80\x9c\xe0\xa6\x95\xe0\xa6\xbf");
+  // The restored quote keeps its own source offset, right after "Before here", not the previous word's.
+  EXPECT_EQ(opening.wordSourceRange(0).start, before.wordSourceRange(before.wordCount() - 1).end);
 }
 
 TEST_F(ChapterBlockDecorationTest, BorderedBlockFramesItsTextAndInsetsIt) {
@@ -1341,8 +1722,8 @@ class ChapterInlineSizeTest : public ChapterBlockDecorationTest {
   void SetUp() override {
     ChapterBlockDecorationTest::SetUp();
     installBuiltinVariants(renderer);
-    renderer.fontMap.emplace(UI_FONT_ID, EpdFontFamily(10, nullptr));
-    parser.fontId = UI_FONT_ID;
+    renderer.fontMap.emplace(BUILTIN_READER_FONT_ID, EpdFontFamily(10, nullptr));
+    parser.fontId = BUILTIN_READER_FONT_ID;
   }
   int firstLineFontId() {
     const auto lines = elementsWithTag(TAG_PageLine);
@@ -1382,7 +1763,7 @@ TEST_F(ChapterInlineSizeTest, ShortSizedHeadingSpanFallsBackToStyledText) {
   ASSERT_EQ(following.wordCount(), 1u);
   EXPECT_STREQ(following.wordText(0), "After");
   EXPECT_EQ(following.wordStyle(0), EpdFontFamily::REGULAR);
-  EXPECT_EQ(following.wordFontId(0, UI_FONT_ID), UI_FONT_ID);
+  EXPECT_EQ(following.wordFontId(0, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
 }
 
 TEST_F(ChapterInlineSizeTest, NestedSpansCompoundTheirSizes) {
@@ -1406,8 +1787,8 @@ TEST_F(ChapterInlineSizeTest, TextAfterTheSpanKeepsBodySize) {
   EXPECT_EQ(firstLineFontId(), 0);
   // The lead words keep their own size inline.
   const auto& block = *static_cast<const PageLine*>(elementsWithTag(TAG_PageLine)[0])->getBlock();
-  EXPECT_EQ(block.wordFontId(0, UI_FONT_ID), UI_FONT_ID);
-  EXPECT_EQ(block.wordFontId(1, UI_FONT_ID), UI_FONT_ID);
+  EXPECT_EQ(block.wordFontId(0, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(block.wordFontId(1, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
 }
 
 TEST_F(ChapterInlineSizeTest, MixedSizesWithinALineSurviveTheCache) {
@@ -1425,11 +1806,12 @@ TEST_F(ChapterInlineSizeTest, MixedSizesWithinALineSurviveTheCache) {
   ASSERT_EQ(lines.size(), 1u);
   const auto& block = *static_cast<const PageLine*>(lines[0])->getBlock();
   ASSERT_EQ(block.wordCount(), 4);
-  EXPECT_EQ(block.wordFontId(0, UI_FONT_ID), UI_FONT_ID);
-  EXPECT_EQ(block.wordFontId(1, UI_FONT_ID), UI_FONT_ID);
-  EXPECT_EQ(block.wordFontId(3, UI_FONT_ID), UI_FONT_ID);
+  EXPECT_EQ(block.wordFontId(0, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(block.wordFontId(1, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(block.wordFontId(3, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
 
-  const auto path = (std::filesystem::temp_directory_path() / "crosspoint-word-fonts.bin").string();
+  const ScopedTempDir tempDir;
+  const auto path = (tempDir.path() / "word-fonts.bin").string();
   {
     HalFile output;
     ASSERT_TRUE(output.open(path.c_str(), "wb"));
@@ -1440,10 +1822,406 @@ TEST_F(ChapterInlineSizeTest, MixedSizesWithinALineSurviveTheCache) {
   const auto cached = TextBlock::deserialize(input);
   ASSERT_NE(cached, nullptr);
   for (uint16_t i = 0; i < block.wordCount(); ++i) {
-    EXPECT_EQ(cached->wordFontId(i, UI_FONT_ID), block.wordFontId(i, UI_FONT_ID));
+    EXPECT_EQ(cached->wordFontId(i, BUILTIN_READER_FONT_ID), block.wordFontId(i, BUILTIN_READER_FONT_ID));
   }
-  input.close();
-  std::filesystem::remove(path);
+}
+
+TEST_F(ChapterInlineSizeTest, SemanticHeadingFlagSurvivesTextBlockCache) {
+  open("h2", nullptr);
+  text("Chapter heading");
+  close("h2");
+  open("p", nullptr);
+  text("Body paragraph");
+  close("p");
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  const auto& heading = *static_cast<const PageLine*>(lines[0])->getBlock();
+  const auto& body = *static_cast<const PageLine*>(lines[1])->getBlock();
+  ASSERT_TRUE(heading.isHeading());
+  EXPECT_FALSE(body.isHeading());
+
+  const ScopedTempDir tempDir;
+  const auto path = (tempDir.path() / "heading-flag.bin").string();
+  {
+    HalFile output;
+    ASSERT_TRUE(output.open(path.c_str(), "wb"));
+    ASSERT_TRUE(heading.serialize(output));
+  }
+  HalFile input;
+  ASSERT_TRUE(input.open(path.c_str(), "rb"));
+  const auto cached = TextBlock::deserialize(input);
+  ASSERT_NE(cached, nullptr);
+  EXPECT_TRUE(cached->isHeading());
+}
+
+TEST_F(ChapterInlineSizeTest, TrackingSelectsOnlyBodyLinesAndGuidesUseTheFreeGap) {
+  open("h2", nullptr);
+  text("Chapter heading");
+  close("h2");
+  open("p", nullptr);
+  text("Body paragraph");
+  close("p");
+  ASSERT_EQ(elementsWithTag(TAG_PageLine).size(), 2u);
+  ASSERT_EQ(pages.size(), 1u);
+
+  PageRenderAssistance assistance;
+  assistance.bodyX = 0;
+  assistance.bodyY = 0;
+  assistance.bodyWidth = renderer.getScreenWidth();
+  assistance.bodyHeight = renderer.getScreenHeight();
+  std::vector<PageLineInkBounds> lineBounds(pages[0]->lineCount());
+  pages[0]->fillLineInkBounds(renderer, BUILTIN_READER_FONT_ID, 0, lineBounds.data(), lineBounds.size());
+  assistance.lineInkBounds = lineBounds.data();
+  assistance.lineInkBoundsCount = lineBounds.size();
+  renderer.codepointMetricCalls = 0;
+  EXPECT_EQ(pages[0]->bodyLineCount(renderer, BUILTIN_READER_FONT_ID, 0, 0, assistance), 1);
+  EXPECT_EQ(renderer.codepointMetricCalls, 0u);
+
+  assistance.lineTrackingIndex = 0;
+  pages[0]->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, 0, assistance);
+  EXPECT_EQ(renderer.codepointMetricCalls, 0u);
+  bool headingStayedBlack = false;
+  bool bodyWasInverted = false;
+  for (const auto& draw : renderer.textDraws) {
+    if (draw.text == "Chapter" && draw.black) headingStayedBlack = true;
+    if ((draw.text == "Body" || draw.text == "paragraph") && !draw.black) bodyWasInverted = true;
+  }
+  EXPECT_TRUE(headingStayedBlack);
+  EXPECT_TRUE(bodyWasInverted);
+
+  renderer.textDraws.clear();
+  renderer.boxPaints.clear();
+  renderer.fillRects.clear();
+  assistance.lineTrackingIndex = -1;
+  assistance.guidelinesEnabled = true;
+  pages[0]->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, 0, assistance);
+  EXPECT_EQ(renderer.fillRects.size(), 1u);
+  EXPECT_EQ(renderer.fillRects[0].width, renderer.getScreenWidth());
+}
+
+TEST_F(ChapterInlineSizeTest, GuidelinesIncludeTheFirstOrdinaryBodyLine) {
+  open("p", nullptr);
+  text("First body paragraph");
+  close("p");
+  open("p", nullptr);
+  text("Second body paragraph");
+  close("p");
+  ASSERT_EQ(elementsWithTag(TAG_PageLine).size(), 2u);
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(pages[0]->lineCount(), 2u);
+
+  PageRenderAssistance assistance;
+  assistance.bodyWidth = renderer.getScreenWidth();
+  assistance.bodyHeight = renderer.getScreenHeight();
+  assistance.guidelinesEnabled = true;
+  std::vector<PageLineInkBounds> lineBounds(pages[0]->lineCount());
+  pages[0]->fillLineInkBounds(renderer, BUILTIN_READER_FONT_ID, 0, lineBounds.data(), lineBounds.size());
+  assistance.lineInkBounds = lineBounds.data();
+  assistance.lineInkBoundsCount = lineBounds.size();
+
+  EXPECT_EQ(pages[0]->bodyLineCount(renderer, BUILTIN_READER_FONT_ID, 0, 0, assistance), 2);
+  pages[0]->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, 0, assistance);
+  ASSERT_EQ(renderer.fillRects.size(), 2u);
+  EXPECT_LT(renderer.fillRects[0].y, renderer.fillRects[1].y);
+}
+
+TEST_F(ChapterInlineSizeTest, FirstContinuedBodyLineAtContentTopIsSharedByGuidelinesAndTrackingAfterCacheLoad) {
+  renderer.codepointMetricTop = renderer.getFontAscenderSize(BUILTIN_READER_FONT_ID);
+  renderer.codepointMetricHeight = 10;
+  parser.viewportWidth = 160;
+  parser.viewportHeight = 32;
+  open("p", "margin-top: 0; margin-bottom: 0");
+  std::string body;
+  for (int i = 0; i < 100; ++i) {
+    if (!body.empty()) body.push_back(' ');
+    body += "word" + std::to_string(i);
+  }
+  text(body);
+  close("p");
+  ASSERT_TRUE(parser.finishParse());
+
+  elementsWithTag(TAG_PageLine);
+  ASSERT_GT(pages.size(), 1u);
+  const Page& sourcePage = *pages[1];
+  ASSERT_GE(sourcePage.lineCount(), 2u);
+  ASSERT_EQ(sourcePage.elements[0]->getTag(), TAG_PageLine);
+  const auto& firstSourceLine = static_cast<const PageLine&>(*sourcePage.elements[0]);
+  ASSERT_NE(firstSourceLine.getBlock(), nullptr);
+  EXPECT_TRUE(firstSourceLine.getBlock()->valid());
+  EXPECT_TRUE(firstSourceLine.getBlock()->hasVisibleText());
+  EXPECT_FALSE(firstSourceLine.getBlock()->isHeading());
+  EXPECT_FALSE(firstSourceLine.getBlock()->wordStartsParagraph(0));
+  EXPECT_EQ(firstSourceLine.yPos, 0);
+
+  const ScopedTempDir tempDir;
+  const auto cachePath = (tempDir.path() / "continued-body-line-page.bin").string();
+  {
+    HalFile output;
+    ASSERT_TRUE(output.open(cachePath.c_str(), "wb"));
+    ASSERT_TRUE(sourcePage.serialize(output));
+  }
+  HalFile input;
+  ASSERT_TRUE(input.open(cachePath.c_str(), "rb"));
+  auto cachedPage = Page::deserialize(input);
+  ASSERT_NE(cachedPage, nullptr);
+  ASSERT_EQ(cachedPage->lineCount(), sourcePage.lineCount());
+  ASSERT_EQ(cachedPage->elements[0]->getTag(), TAG_PageLine);
+  const auto& firstCachedLine = static_cast<const PageLine&>(*cachedPage->elements[0]);
+  ASSERT_NE(firstCachedLine.getBlock(), nullptr);
+  EXPECT_TRUE(firstCachedLine.getBlock()->valid());
+  EXPECT_TRUE(firstCachedLine.getBlock()->hasVisibleText());
+  EXPECT_FALSE(firstCachedLine.getBlock()->isHeading());
+  EXPECT_FALSE(firstCachedLine.getBlock()->wordStartsParagraph(0));
+
+  constexpr int bodyTop = 32;
+  PageRenderAssistance assistance;
+  assistance.bodyY = bodyTop;
+  assistance.bodyWidth = renderer.getScreenWidth();
+  assistance.bodyHeight = renderer.getScreenHeight() - bodyTop;
+  assistance.guidelinesEnabled = true;
+  std::vector<PageLineInkBounds> lineBounds(cachedPage->lineCount());
+  renderer.codepointMetricCalls = 0;
+  cachedPage->fillLineInkBounds(renderer, BUILTIN_READER_FONT_ID, bodyTop, lineBounds.data(), lineBounds.size());
+  assistance.lineInkBounds = lineBounds.data();
+  assistance.lineInkBoundsCount = lineBounds.size();
+  EXPECT_GT(renderer.codepointMetricCalls, 0u);
+  EXPECT_EQ(lineBounds[0].top, bodyTop - 1);
+  EXPECT_GT(lineBounds[0].bottom, lineBounds[0].top);
+  int directTop = 0;
+  int directBottom = 0;
+  firstCachedLine.getBlock()->inkBounds(renderer, BUILTIN_READER_FONT_ID, bodyTop, directTop, directBottom);
+  EXPECT_EQ(lineBounds[0].top, directTop);
+  EXPECT_EQ(lineBounds[0].bottom, directBottom);
+  EXPECT_EQ(cachedPage->bodyLineCount(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance),
+            static_cast<int>(lineBounds.size()));
+
+  assistance.guidelinesEnabled = false;
+  assistance.lineTrackingIndex = 0;
+  cachedPage->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance);
+  bool firstBodyLineInverted = false;
+  bool secondBodyLineInverted = false;
+  const auto& secondCachedLine = static_cast<const PageLine&>(*cachedPage->elements[1]);
+  const std::string firstWord = firstCachedLine.getBlock()->wordText(0);
+  const std::string secondWord = secondCachedLine.getBlock()->wordText(0);
+  for (const auto& draw : renderer.textDraws) {
+    if (draw.text == firstWord && !draw.black) firstBodyLineInverted = true;
+    if (draw.text == secondWord && !draw.black) secondBodyLineInverted = true;
+  }
+  EXPECT_TRUE(firstBodyLineInverted);
+  EXPECT_FALSE(secondBodyLineInverted);
+
+  renderer.textDraws.clear();
+  renderer.fillRects.clear();
+  assistance.lineTrackingIndex = -1;
+  assistance.guidelinesEnabled = true;
+  cachedPage->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance);
+  ASSERT_EQ(renderer.fillRects.size(), lineBounds.size());
+  EXPECT_LT(renderer.fillRects[0].y, renderer.fillRects[1].y);
+
+  // Every wrapped row must have its own position, including the first and last.
+  const auto directGuides = renderer.fillRects;
+  cachedPage->prepareGuidelinePositions(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance, lineBounds.data());
+  ASSERT_TRUE(assistance.guidelinePositionsPrepared);
+  for (const auto mode : {GfxRenderer::BW, GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
+    renderer.fillRects.clear();
+    renderer.renderMode = mode;
+    renderer.codepointMetricCalls = 0;
+    cachedPage->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance);
+    ASSERT_EQ(renderer.fillRects.size(), directGuides.size());
+    for (size_t i = 0; i < directGuides.size(); ++i) EXPECT_EQ(renderer.fillRects[i].y, directGuides[i].y);
+    EXPECT_EQ(renderer.codepointMetricCalls, 0u);
+  }
+
+  renderer.fillRects.clear();
+  const int lastY = directGuides.back().y;
+  renderer.strip = GfxRenderer::StripBand{0, lastY, renderer.getScreenWidth(), lastY + 1};
+  cachedPage->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop, assistance);
+  ASSERT_EQ(renderer.fillRects.size(), 1u);
+  EXPECT_EQ(renderer.fillRects[0].y, lastY);
+}
+
+TEST(ReaderVerticalBalance, UsesStandardMetricsAndClampsToContentBottom) {
+  const auto standard = calculateVerticalBalanceOffsets(770, 27, 34, 766);
+  EXPECT_EQ(standard.standard, 3);
+  EXPECT_EQ(standard.applied, 3);
+
+  const auto clamped = calculateVerticalBalanceOffsets(770, 27, 34, 768);
+  EXPECT_EQ(clamped.standard, 3);
+  EXPECT_EQ(clamped.applied, 2);
+
+  const auto overflowing = calculateVerticalBalanceOffsets(770, 27, 34, 771);
+  EXPECT_EQ(overflowing.standard, 3);
+  EXPECT_EQ(overflowing.applied, 0);
+
+  const auto unknownBoundary = calculateVerticalBalanceOffsets(770, 27, 34, -1);
+  EXPECT_EQ(unknownBoundary.standard, 3);
+  EXPECT_EQ(unknownBoundary.applied, 0);
+}
+
+TEST(ReaderVerticalBalance, RejectsInvalidMetricsAndLeavesDisabledFormatsAtOrigin) {
+  EXPECT_EQ(calculateVerticalBalanceOffsets(0, 27, 34, 0).standard, 0);
+  EXPECT_EQ(calculateVerticalBalanceOffsets(770, 0, 34, 0).standard, 0);
+  EXPECT_EQ(calculateVerticalBalanceOffsets(770, 27, 771, 0).standard, 0);
+
+  const auto disabled = calculateVerticalBalanceOffsets(770, 27, 34, 766, false);
+  EXPECT_EQ(disabled.standard, 3);
+  EXPECT_EQ(disabled.applied, 0);
+}
+
+TEST_F(ChapterInlineSizeTest, ConservativeBottomMatchesLayoutAndRenderOffsetDoesNotChangePageLines) {
+  parser.viewportWidth = 120;
+  parser.viewportHeight = 180;
+  parser.lineCompression = 0.9f;
+  open("p", "margin-top: 3px; margin-bottom: 0");
+  text(words(30));
+  close("p");
+  ASSERT_TRUE(parser.finishParse());
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_GT(lines.size(), 1u);
+  ASSERT_FALSE(pages.empty());
+  const Page& page = *pages.front();
+  std::vector<int> originalY;
+  int expectedBottom = 0;
+  const int fontId = BUILTIN_READER_FONT_ID;
+  for (const PageElement* element : lines) {
+    const auto& line = static_cast<const PageLine&>(*element);
+    const TextBlock& block = *line.getBlock();
+    originalY.push_back(line.yPos);
+    const int font = block.blockFontId(fontId);
+    const int spaced = renderer.getLineHeight(font, parser.lineCompression);
+    const int natural = renderer.getLineHeight(font);
+    const int contentHeight = spaced + block.extraAscent(renderer, fontId) +
+                              block.getRubyShift(renderer.getFontAscenderSize(font)) + std::max(0, natural - spaced);
+    expectedBottom = std::max(expectedBottom, static_cast<int>(line.yPos) + contentHeight);
+  }
+
+  int contentBottom = -1;
+  ASSERT_TRUE(page.conservativeContentBottom(renderer, fontId, parser.lineCompression, contentBottom));
+  EXPECT_EQ(contentBottom, expectedBottom);
+
+  renderer.textDraws.clear();
+  page.render(renderer, fontId, 0, 11);
+  ASSERT_FALSE(renderer.textDraws.empty());
+  const int firstY = renderer.textDraws.front().y;
+  renderer.textDraws.clear();
+  page.render(renderer, fontId, 0, 14);
+  ASSERT_FALSE(renderer.textDraws.empty());
+  EXPECT_EQ(renderer.textDraws.front().y, firstY + 3);
+
+  for (size_t i = 0; i < lines.size(); ++i) {
+    EXPECT_EQ(static_cast<const PageLine*>(lines[i])->yPos, originalY[i]);
+  }
+}
+
+TEST_F(ChapterInlineSizeTest, MixedFontPagesStayAtBaseOriginRegardlessOfVariantCache) {
+  constexpr int MISSING_FONT_ID = 987654;
+  const std::vector<std::string> words{"sized"};
+  const std::vector<int16_t> positions{0};
+  const std::vector<EpdFontFamily::Style> styles{EpdFontFamily::REGULAR};
+  auto block = std::make_unique<TextBlock>(words, positions, styles, std::vector<uint8_t>{}, std::vector<uint16_t>{});
+  const uint8_t fontSlots[]{1};
+  int32_t fonts[TextBlock::MAX_WORD_FONTS] = {MISSING_FONT_ID, 0, 0};
+  ASSERT_TRUE(block->setWordFonts(fontSlots, fonts));
+
+  Page page;
+  page.elements.push_back(std::make_unique<PageLine>(std::move(block), 0, 0));
+  int loadCalls = 0;
+  renderer.setFontVariantProvider({&loadCalls, nullptr, [](void* context, int) {
+                                     ++*static_cast<int*>(context);
+                                     return true;
+                                   }});
+
+  int contentBottom = -1;
+  EXPECT_FALSE(page.conservativeContentBottom(renderer, BUILTIN_READER_FONT_ID, 1.0f, contentBottom));
+  EXPECT_EQ(loadCalls, 0);
+  EXPECT_EQ(renderer.getFontMap().count(MISSING_FONT_ID), 0u);
+
+  renderer.fontMap.emplace(MISSING_FONT_ID, EpdFontFamily(20, nullptr));
+  EXPECT_FALSE(page.conservativeContentBottom(renderer, BUILTIN_READER_FONT_ID, 1.0f, contentBottom));
+  EXPECT_EQ(loadCalls, 0);
+}
+
+TEST_F(ChapterInlineSizeTest, ShiftedFirstBodyLineKeepsGuidelinesAndTrackingInsidePhysicalViewport) {
+  parser.viewportWidth = 160;
+  parser.viewportHeight = 96;
+  open("p", "margin-top: 0; margin-bottom: 0");
+  text("First");
+  close("p");
+  open("p", "margin-top: 0; margin-bottom: 0");
+  text("Second");
+  close("p");
+  ASSERT_TRUE(parser.finishParse());
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(pages[0]->lineCount(), 2u);
+
+  constexpr int bodyTop = 24;
+  constexpr int contentOffset = 3;
+  PageRenderAssistance assistance;
+  assistance.bodyY = bodyTop;
+  assistance.bodyWidth = renderer.getScreenWidth();
+  assistance.bodyHeight = renderer.getScreenHeight() - bodyTop;
+  assistance.guidelinesEnabled = true;
+  std::vector<PageLineInkBounds> lineBounds(pages[0]->lineCount());
+  pages[0]->fillLineInkBounds(renderer, BUILTIN_READER_FONT_ID, bodyTop + contentOffset, lineBounds.data(),
+                              lineBounds.size());
+  assistance.lineInkBounds = lineBounds.data();
+  assistance.lineInkBoundsCount = lineBounds.size();
+
+  EXPECT_EQ(pages[0]->bodyLineCount(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop + contentOffset, assistance), 2);
+  pages[0]->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop + contentOffset, assistance);
+  ASSERT_EQ(renderer.fillRects.size(), 2u);
+
+  renderer.textDraws.clear();
+  renderer.fillRects.clear();
+  assistance.guidelinesEnabled = false;
+  assistance.lineTrackingIndex = 0;
+  pages[0]->renderWithAssistance(renderer, BUILTIN_READER_FONT_ID, 0, bodyTop + contentOffset, assistance);
+  bool firstLineInverted = false;
+  for (const auto& draw : renderer.textDraws) {
+    if (draw.text == "First" && !draw.black) firstLineInverted = true;
+  }
+  EXPECT_TRUE(firstLineInverted);
+}
+
+TEST(LineTrackingNavigation, MovesWithinPageAndCrossesAtBothEdges) {
+  const auto nextLine = lineTrackingStep(0, 3, LineTrackingDirection::Next);
+  EXPECT_EQ(nextLine.targetIndex, 1);
+  EXPECT_FALSE(nextLine.crossesPage);
+  EXPECT_TRUE(lineTrackingStep(2, 3, LineTrackingDirection::Next).crossesPage);
+  EXPECT_TRUE(lineTrackingStep(0, 3, LineTrackingDirection::Previous).crossesPage);
+  EXPECT_TRUE(lineTrackingStep(0, 0, LineTrackingDirection::Next).crossesPage);
+}
+
+TEST(LineTrackingNavigation, EntersNewPagesAtTheDirectionalEdge) {
+  EXPECT_EQ(lineTrackingEntryIndex(4, std::nullopt), 0);
+  EXPECT_EQ(lineTrackingEntryIndex(4, LineTrackingDirection::Next), 0);
+  EXPECT_EQ(lineTrackingEntryIndex(4, LineTrackingDirection::Previous), 3);
+  EXPECT_EQ(lineTrackingEntryIndex(0, LineTrackingDirection::Previous), -1);
+}
+
+TEST(GuidelinePattern, RangedSegmentsKeepTheirPhaseAroundObstacles) {
+  std::vector<std::pair<int, int>> segments;
+  forEachGuidelineSegmentRange(
+      16, 3, 2, 11, [&](const int offset, const int length, const int) { segments.emplace_back(offset, length); });
+
+  ASSERT_EQ(segments.size(), 3u);
+  EXPECT_EQ(segments[0], std::make_pair(3, 1));
+  EXPECT_EQ(segments[1], std::make_pair(6, 1));
+  EXPECT_EQ(segments[2], std::make_pair(9, 1));
+}
+
+TEST(PageDropCap, InkBoundsIncludeScaledGlyphDescender) {
+  GfxRenderer renderer;
+  renderer.codepointMetricTop = 10;
+  renderer.codepointMetricHeight = 14;
+  PageDropCap dropCap(0, 768, EpdFontFamily::REGULAR, "A", 0, 20);
+  int top = 0;
+  int bottom = 0;
+  dropCap.inkBounds(renderer, 0, 0, top, bottom);
+  EXPECT_EQ(top, -11);
+  EXPECT_EQ(bottom, 33);
 }
 
 TEST_F(ChapterBlockDecorationTest, SdAndVectorFontsSizeThroughTheVariantProvider) {
@@ -1468,6 +2246,200 @@ TEST_F(ChapterBlockDecorationTest, SdAndVectorFontsSizeThroughTheVariantProvider
   EXPECT_EQ(body.wordFontId(1, SD_FONT), SD_FONT * 1000 + 80);
 }
 
+TEST_F(ChapterBlockDecorationTest, EmbeddedFamiliesFollowPublisherFontsMode) {
+  const uint32_t body = CssParser::hashFontFamily("Garamond");
+  const uint32_t hand = CssParser::hashFontFamily("Handscript");
+  renderer.embeddedFamilies = {body, hand};
+  constexpr int BODY_FONT = 900100;
+  constexpr int HAND_FONT = 901100;
+  const auto parse = [this] {
+    open("body", "font-family: Garamond, serif");
+    open("p", nullptr);
+    text("Plain ");
+    open("span", "font-family: 'handscript'");
+    text("inked");
+    close("span");
+    close("p");
+    open("p", "font-family: \"Handscript\"");
+    text("Letter");
+    close("p");
+    close("body");
+  };
+
+  parser.setPublisherFonts(PublisherFonts::Accents);
+  parse();
+  auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  const auto& mixed = *static_cast<const PageLine*>(lines[0])->getBlock();
+  EXPECT_EQ(mixed.getBlockStyle().fontId, 0);  // the body family stays in the reader font
+  EXPECT_EQ(mixed.wordFontId(0, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(mixed.wordFontId(1, BUILTIN_READER_FONT_ID), HAND_FONT);
+  EXPECT_EQ(static_cast<const PageLine*>(lines[1])->getBlock()->getBlockStyle().fontId, HAND_FONT);
+
+  pages.clear();
+  parser.beginParse();
+  parser.setPublisherFonts(PublisherFonts::All);
+  parse();
+  lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  const auto& all = *static_cast<const PageLine*>(lines[0])->getBlock();
+  EXPECT_EQ(all.getBlockStyle().fontId, BODY_FONT);
+  EXPECT_EQ(all.wordFontId(0, BUILTIN_READER_FONT_ID), BODY_FONT);
+  EXPECT_EQ(all.wordFontId(1, BUILTIN_READER_FONT_ID), HAND_FONT);
+
+  pages.clear();
+  parser.beginParse();
+  parser.setPublisherFonts(PublisherFonts::Off);
+  parse();
+  lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_EQ(static_cast<const PageLine*>(lines[1])->getBlock()->getBlockStyle().fontId, 0);
+}
+
+class PublisherBodyFontTest : public ChapterBlockDecorationTest {
+ protected:
+  std::filesystem::path directory;
+  void SetUp() override {
+    ChapterBlockDecorationTest::SetUp();
+    parser.fontId = BUILTIN_READER_FONT_ID;
+    directory = std::filesystem::temp_directory_path() / "crosspoint_body_font_test" /
+                ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    std::filesystem::create_directories(directory);
+    filepath = (directory / "chapter.xhtml").string();
+    renderer.embeddedFamilies = {CssParser::hashFontFamily("EBGaramond"), CssParser::hashFontFamily("YatraOne"),
+                                 CssParser::hashFontFamily("Roboto")};
+    std::ofstream cssFile(directory / "style.css");
+    cssFile << ".indent, .noindent { font-family: EBGaramond, serif; }"
+               ".date, h1 { font-family: YatraOne, sans-serif; }"
+               ".block { font-family: Roboto, sans-serif; }";
+    cssFile.close();
+    HalFile source;
+    ASSERT_TRUE(Storage.openFileForRead("TST", (directory / "style.css").string(), source));
+    ASSERT_EQ(cssParser.loadFromStream(source), CssParser::ParseResult::Complete);
+  }
+  void TearDown() override {
+    parser.abortParse();
+    std::filesystem::remove_all(directory);
+  }
+  void parse(const std::string& html, PublisherFonts mode = PublisherFonts::Accents) {
+    std::ofstream output(filepath);
+    output << html;
+    output.close();
+    parser.setPublisherFonts(mode);
+    ASSERT_TRUE(parser.parseAndBuildPages());
+  }
+  int fontFor(const char* word) {
+    for (const auto& page : pages) {
+      for (const auto& element : page->elements) {
+        if (element->getTag() != TAG_PageLine) continue;
+        const auto& block = *static_cast<const PageLine*>(element.get())->getBlock();
+        for (uint16_t i = 0; i < block.wordCount(); ++i) {
+          if (strcmp(block.wordText(i), word) == 0) {
+            const int font = block.wordFontId(i, parser.fontId);
+            return font == parser.fontId ? 0 : font;
+          }
+        }
+      }
+    }
+    ADD_FAILURE() << "Missing word: " << word;
+    return -1;
+  }
+};
+
+TEST_F(PublisherBodyFontTest, ParagraphBodyFontDoesNotComeFromLeadingDateOrHeading) {
+  parse(
+      "<html><body><h1>Heading</h1><p class='date'>Date</p>"
+      "<p class='noindent'>Ordinary body paragraph with enough narrative text.</p>"
+      "<p class='indent'>More narrative with an <span class='block'>inline</span> accent.</p>"
+      "<p class='block'>Quotation</p></body></html>");
+  EXPECT_EQ(fontFor("Ordinary"), 0);
+  EXPECT_EQ(fontFor("More"), 0);
+  EXPECT_EQ(fontFor("Heading"), 901200);
+  EXPECT_EQ(fontFor("Date"), 901100);
+  EXPECT_EQ(fontFor("inline"), 902100);
+  EXPECT_EQ(fontFor("Quotation"), 902100);
+}
+
+TEST_F(PublisherBodyFontTest, ExplicitRootFontTakesPriorityOverParagraphUsage) {
+  parse(
+      "<html><body style='font-family: EBGaramond'><p>Body</p>"
+      "<p class='block'>A much longer paragraph in an intentionally different publisher font.</p></body></html>");
+  EXPECT_EQ(fontFor("Body"), 0);
+  EXPECT_EQ(fontFor("longer"), 902100);
+}
+
+TEST_F(PublisherBodyFontTest, HiddenAndDecorativeTextDoesNotChooseTheBodyFont) {
+  const std::string decoration(512, 'X');
+  parse(
+      "<html><head><title>Title</title></head><body>"
+      "<p class='date' hidden='hidden'>" +
+      decoration +
+      "</p>"
+      "<blockquote><p class='block'>" +
+      decoration +
+      "</p></blockquote>"
+      "<p class='date' style='text-align: center'>" +
+      decoration +
+      "</p>"
+      "<p class='noindent'>Ordinary prose</p></body></html>");
+  EXPECT_EQ(parser.bodyFontFamily, CssParser::hashFontFamily("EBGaramond"));
+  EXPECT_EQ(fontFor("Ordinary"), 0);
+}
+
+TEST_F(PublisherBodyFontTest, InlineAccentDoesNotChooseTheParagraphFamily) {
+  parse(
+      "<html><body><p class='indent'>"
+      "<span class='block'>A much longer inline accent</span> Body</p></body></html>");
+  EXPECT_EQ(parser.bodyFontFamily, CssParser::hashFontFamily("EBGaramond"));
+  EXPECT_EQ(fontFor("Body"), 0);
+  EXPECT_EQ(fontFor("accent"), 902100);
+}
+
+TEST_F(PublisherBodyFontTest, ReaderFontParagraphsKeepMinorityEmbeddedAccents) {
+  parse(
+      "<html><body><p>Ordinary prose stays in the selected reader font without an embedded family.</p>"
+      "<p class='block'>Quotation</p></body></html>");
+  EXPECT_EQ(fontFor("Ordinary"), 0);
+  EXPECT_EQ(fontFor("Quotation"), 902100);
+}
+
+TEST_F(PublisherBodyFontTest, NoOrdinaryParagraphsPreservesDecorativeFonts) {
+  parse("<html><body><h1>Heading</h1><p class='date' style='text-align: center'>Dedication</p></body></html>");
+  EXPECT_EQ(fontFor("Heading"), 901200);
+  EXPECT_EQ(fontFor("Dedication"), 901100);
+}
+
+TEST_F(PublisherBodyFontTest, AllTextStillUsesThePublisherBodyFont) {
+  parse("<html><body><p class='indent'>Body</p></body></html>", PublisherFonts::All);
+  EXPECT_EQ(fontFor("Body"), 900100);
+  EXPECT_FALSE(parser.bodyFontDetected);
+}
+
+TEST_F(PublisherBodyFontTest, OffStillUsesTheReaderFontEverywhere) {
+  parse("<html><body><h1>Heading</h1><p class='indent'>Body</p></body></html>", PublisherFonts::Off);
+  EXPECT_EQ(fontFor("Body"), 0);
+  EXPECT_EQ(fontFor("Heading"), 0);
+  EXPECT_FALSE(parser.bodyFontDetected);
+}
+
+TEST_F(PublisherBodyFontTest, InheritedContainerFamilyKeepsInlineAccent) {
+  parse(
+      "<html><body><div style='font-family: EBGaramond'><p>Body narrative</p>"
+      "<p><span style='font-family: YatraOne'>Accent</span></p></div></body></html>");
+  EXPECT_EQ(fontFor("Body"), 0);
+  EXPECT_EQ(fontFor("Accent"), 901100);
+}
+
+TEST_F(PublisherBodyFontTest, LongChapterRewindsBeforeLayingOutTheFirstPage) {
+  std::string html = "<html><body><p class='indent'>First ";
+  for (size_t i = 0; i < 12000; ++i) html += "prose ";
+  html += "</p><p class='block'>Lastaccent</p></body></html>";
+  parse(html);
+  EXPECT_EQ(parser.bodyFontFamily, CssParser::hashFontFamily("EBGaramond"));
+  EXPECT_EQ(fontFor("First"), 0);
+  EXPECT_EQ(fontFor("Lastaccent"), 902100);
+}
+
 TEST_F(ChapterBlockDecorationTest, UnloadableVariantFallsBackToSectionFont) {
   EXPECT_EQ(TextBlock::renderFontId(renderer, 12345, 7), 7);
   installSyntheticVariants(renderer);
@@ -1479,13 +2451,14 @@ TEST_F(ChapterInlineSizeTest, UniformLinesCarryNoWordFonts) {
   text("Plain text only");
   close("p");
   const auto& block = *static_cast<const PageLine*>(elementsWithTag(TAG_PageLine)[0])->getBlock();
-  EXPECT_EQ(block.wordFontId(1, UI_FONT_ID), UI_FONT_ID);
-  EXPECT_EQ(block.extraAscent(renderer, UI_FONT_ID), 0);
+  EXPECT_EQ(block.wordFontId(1, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(block.extraAscent(renderer, BUILTIN_READER_FONT_ID), 0);
 }
 
 TEST_F(ChapterTableBorderTest, ScansColumnWidthsFromMarkup) {
   renderer.sdFont = true;
-  const auto path = (std::filesystem::temp_directory_path() / "crosspoint-table-scan.xhtml").string();
+  const ScopedTempDir tempDir;
+  const auto path = (tempDir.path() / "table-scan.xhtml").string();
   {
     HalFile output;
     ASSERT_TRUE(output.open(path.c_str(), "wb"));
@@ -1514,8 +2487,6 @@ TEST_F(ChapterTableBorderTest, ScansColumnWidthsFromMarkup) {
   parser.planTableColumns(measure);
   EXPECT_EQ(parser.tableColumnWidths[0], 16 + 8);
   EXPECT_EQ(parser.tableColumnWidths[1], 200 - 24);
-  input.close();
-  std::filesystem::remove(path);
 }
 
 TEST_F(ChapterTableBorderTest, RowsUsePlannedColumnWidths) {
@@ -1686,6 +2657,12 @@ class ChapterWidowOrphanTest : public ChapterBlockDecorationTest {
     for (const auto& element : pages[index]->elements) count += element->getTag() == TAG_PageLine;
     return count;
   }
+  size_t linesOnCurrentPage() const {
+    size_t count = 0;
+    if (!parser.currentPage) return count;
+    for (const auto& element : parser.currentPage->elements) count += element->getTag() == TAG_PageLine;
+    return count;
+  }
 };
 
 TEST_F(ChapterWidowOrphanTest, LoneFirstLineMovesToNextPage) {
@@ -1693,6 +2670,14 @@ TEST_F(ChapterWidowOrphanTest, LoneFirstLineMovesToNextPage) {
   paragraph(13 * 3);  // its first line would be alone at the page bottom
   ASSERT_GE(pages.size(), 1u);
   EXPECT_EQ(linesOnPage(0), 4u);
+}
+
+TEST_F(ChapterWidowOrphanTest, DisabledControlKeepsFittingFirstParagraphLine) {
+  parser.widowOrphanControlEnabled = false;
+  paragraph(13 * 4);
+  paragraph(13 * 3);
+  ASSERT_GE(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 5u);
 }
 
 TEST_F(ChapterWidowOrphanTest, LoneLastLineTakesALineAlong) {
@@ -1704,12 +2689,35 @@ TEST_F(ChapterWidowOrphanTest, LoneLastLineTakesALineAlong) {
   EXPECT_EQ(firstOnNext.yPos, 0);
 }
 
+TEST_F(ChapterWidowOrphanTest, DisabledControlAllowsLastParagraphLineAtPageStart) {
+  parser.widowOrphanControlEnabled = false;
+  paragraph(13 * 5 + 3);  // the sixth line remains on page two instead of being pulled back
+  paragraph(13);
+  ASSERT_GE(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 5u);
+  const auto& firstOnNext = *parser.currentPage->elements.front();
+  EXPECT_EQ(firstOnNext.yPos, 0);
+}
+
 TEST_F(ChapterWidowOrphanTest, HeadingMovesWithTheParagraphAfterIt) {
   paragraph(13 * 4);  // four lines
   open("h2", nullptr);
   text("Heading");
   close("h2");        // fits as the page's fifth line
   paragraph(13 * 3);  // cannot start on this page
+  ASSERT_GE(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 4u);
+  const auto& first = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
+  EXPECT_STREQ(first.wordText(0), "Heading");
+}
+
+TEST_F(ChapterWidowOrphanTest, DisabledControlKeepsHeadingWithFollowingParagraph) {
+  parser.widowOrphanControlEnabled = false;
+  paragraph(13 * 4);
+  open("h2", nullptr);
+  text("Heading");
+  close("h2");
+  paragraph(13 * 3);
   ASSERT_GE(pages.size(), 1u);
   EXPECT_EQ(linesOnPage(0), 4u);
   const auto& first = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
@@ -1731,6 +2739,15 @@ TEST_F(ChapterWidowOrphanTest, TwoLineParagraphMovesWhole) {
   paragraph(13 * 2);  // one line fits: moving just one would orphan, so both move
   ASSERT_GE(pages.size(), 1u);
   EXPECT_EQ(linesOnPage(0), 4u);
+}
+
+TEST_F(ChapterWidowOrphanTest, DisabledControlAllowsTwoLineParagraphToSplit) {
+  parser.widowOrphanControlEnabled = false;
+  paragraph(13 * 4);
+  paragraph(13 * 2);
+  ASSERT_GE(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 5u);
+  EXPECT_EQ(linesOnCurrentPage(), 1u);
 }
 
 TEST_F(ChapterHtmlSlimParserTest, PassesIndentSettingsToNewTextBlock) {
@@ -1803,9 +2820,9 @@ TEST_F(ChapterInlineSizeTest, NestedRemResetKeepsItsFontInsideSizedParagraph) {
   ASSERT_EQ(lines.size(), 1u);
   const auto& block = *static_cast<const PageLine*>(lines[0])->getBlock();
   ASSERT_EQ(block.wordCount(), 3u);
-  EXPECT_EQ(block.wordFontId(0, parser.fontId), UI_FONT_ID);
-  EXPECT_EQ(block.wordFontId(1, parser.fontId), UI_FONT_ID);
-  EXPECT_EQ(block.wordFontId(2, parser.fontId), UI_FONT_ID);
+  EXPECT_EQ(block.wordFontId(0, parser.fontId), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(block.wordFontId(1, parser.fontId), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(block.wordFontId(2, parser.fontId), BUILTIN_READER_FONT_ID);
 }
 
 TEST_F(ChapterInlineSizeTest, DescendantFontSizeResolvesAfterAncestorSize) {
@@ -1822,10 +2839,10 @@ TEST_F(ChapterInlineSizeTest, DescendantFontSizeResolvesAfterAncestorSize) {
   close("body");
   const auto lines = elementsWithTag(TAG_PageLine);
   ASSERT_EQ(lines.size(), 3u);
-  const int expected[] = {UI_FONT_ID, UI_FONT_ID, UI_FONT_ID};
+  const int expected[] = {BUILTIN_READER_FONT_ID, BUILTIN_READER_FONT_ID, BUILTIN_READER_FONT_ID};
   for (size_t i = 0; i < lines.size(); ++i) {
     const auto& block = *static_cast<const PageLine*>(lines[i])->getBlock();
-    EXPECT_EQ(block.wordFontId(0, UI_FONT_ID), expected[i]);
+    EXPECT_EQ(block.wordFontId(0, BUILTIN_READER_FONT_ID), expected[i]);
   }
 }
 
@@ -1843,14 +2860,14 @@ TEST_F(ChapterInlineSizeTest, SpecializedInlineTagsKeepTheirFontSize) {
     const auto lines = elementsWithTag(TAG_PageLine);
     const auto& block = *static_cast<const PageLine*>(lines.back())->getBlock();
     ASSERT_EQ(block.wordCount(), 3u);
-    EXPECT_EQ(block.wordFontId(1, UI_FONT_ID), UI_FONT_ID);
-    EXPECT_EQ(block.wordFontId(2, UI_FONT_ID), UI_FONT_ID);
+    EXPECT_EQ(block.wordFontId(1, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
+    EXPECT_EQ(block.wordFontId(2, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
   }
 }
 
 TEST_F(ChapterInlineSizeTest, EnlargedGridCellsReserveTheirHeightAcrossPages) {
-  renderer.fontLineHeights[UI_FONT_ID] = 32;
-  renderer.fontAscenders[UI_FONT_ID] = 24;
+  renderer.fontLineHeights[BUILTIN_READER_FONT_ID] = 32;
+  renderer.fontAscenders[BUILTIN_READER_FONT_ID] = 24;
   parser.viewportHeight = 80;
   open("table", nullptr);
   for (const bool inlineSize : {false, true}) {
@@ -1885,7 +2902,7 @@ TEST_F(ChapterInlineSizeTest, EnlargedGridCellsReserveTheirHeightAcrossPages) {
       bottomByColumn[line.xPos] = line.yPos + height;
       if (line.xPos < parser.viewportWidth / 2) {
         ++enlargedLines;
-        EXPECT_EQ(block.wordFontId(0, parser.fontId), UI_FONT_ID);
+        EXPECT_EQ(block.wordFontId(0, parser.fontId), BUILTIN_READER_FONT_ID);
       }
     }
   }
@@ -1909,8 +2926,8 @@ TEST_F(ChapterInlineSizeTest, GridCellsResolveBlockAndWordFonts) {
   ASSERT_EQ(lines.size(), 2u);
   const auto& large = *static_cast<const PageLine*>(lines[0])->getBlock();
   const auto& small = *static_cast<const PageLine*>(lines[1])->getBlock();
-  EXPECT_EQ(large.wordFontId(0, UI_FONT_ID), UI_FONT_ID);
-  EXPECT_EQ(small.wordFontId(0, UI_FONT_ID), UI_FONT_ID);
+  EXPECT_EQ(large.wordFontId(0, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
+  EXPECT_EQ(small.wordFontId(0, BUILTIN_READER_FONT_ID), BUILTIN_READER_FONT_ID);
 }
 
 TEST_F(ChapterBlockDecorationTest, BorderScopeExcludesPrecedingParentText) {
@@ -1949,6 +2966,50 @@ TEST_F(ChapterBlockDecorationTest, AncestorShadePaintsBeforeNestedBorders) {
     EXPECT_NE(std::find(renderer.boxPaints.begin(), renderer.boxPaints.end(), 'b'), renderer.boxPaints.end());
     const auto firstBorder = std::find(renderer.boxPaints.begin(), renderer.boxPaints.end(), 'b');
     EXPECT_EQ(std::find(firstBorder, renderer.boxPaints.end(), 's'), renderer.boxPaints.end());
+  }
+}
+
+TEST_F(ChapterBlockDecorationTest, ShadedBoxSkipsGrayscaleOverlay) {
+  open("div", "background: #efeff0");
+  text("Inside");
+  close("div");
+  ASSERT_NE(parser.currentPage, nullptr);
+
+  for (const auto plane : {GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
+    SCOPED_TRACE(plane);
+    renderer.renderMode = plane;
+    renderer.absoluteGrayPlanes = false;
+    renderer.boxPaints.clear();
+    parser.currentPage->render(renderer, 0, 0, 0);
+    EXPECT_TRUE(renderer.boxPaints.empty());
+
+    renderer.absoluteGrayPlanes = true;
+    renderer.boxPaints.clear();
+    parser.currentPage->render(renderer, 0, 0, 0);
+    EXPECT_EQ(renderer.boxPaints, "s");
+  }
+}
+
+TEST_F(ChapterBlockDecorationTest, UnshadedTextAndBordersRenderInEveryPass) {
+  open("p", nullptr);
+  text("Plain");
+  close("p");
+  open("div", "background: #fff; border: 1px solid");
+  text("Bordered");
+  close("div");
+  ASSERT_NE(parser.currentPage, nullptr);
+
+  for (const auto mode : {GfxRenderer::BW, GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
+    SCOPED_TRACE(mode);
+    renderer.renderMode = mode;
+    renderer.boxPaints.clear();
+    renderer.textDraws.clear();
+    parser.currentPage->render(renderer, 0, 0, 0);
+
+    EXPECT_EQ(renderer.boxPaints, "bbbb");
+    ASSERT_EQ(renderer.textDraws.size(), 2u);
+    EXPECT_EQ(renderer.textDraws[0].text, "Plain");
+    EXPECT_EQ(renderer.textDraws[1].text, "Bordered");
   }
 }
 
@@ -2025,22 +3086,93 @@ TEST(ParagraphIndentation, ReducesOnlyFirstLineAvailableWidth) {
 TEST(ParagraphIndentation, PreviewKeyTracksOffAndWidths) {
   textsettings::PreviewKey off;
   EXPECT_EQ(off.paragraphIndentSpaces, 2);
-  off.paragraphIndentSpaces = 0;
+  off.paragraphIndentSpaces = PARAGRAPH_INDENT_OFF;
   auto on = off;
+  on.paragraphIndentSpaces = 0;
+  EXPECT_NE(off, on);
   on.paragraphIndentSpaces = 5;
   EXPECT_NE(off, on);
   on.paragraphIndentSpaces = 2;
   EXPECT_NE(off, on);
 }
 
-TEST(ParagraphIndentation, MigratesLegacySettingsAndClampsWidths) {
-  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, true), 0);
-  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, false), 2);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, 0, false), 0);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, 2, true), 2);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, 5, false), 5);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, -1, false), 0);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, 300, false), 5);
+TEST(ParagraphIndentation, OffUsesDistinctRenderSpecAndClippingIdentity) {
+  ReaderRenderSpec off;
+  off.paragraphIndentSpaces = PARAGRAPH_INDENT_OFF;
+  ReaderRenderSpec zero = off;
+  zero.paragraphIndentSpaces = 0;
+
+  EXPECT_FALSE(readerRenderSpecsMatch(off, zero));
+  EXPECT_NE(readerRenderSpecSignature(off), readerRenderSpecSignature(zero));
+}
+
+TEST(ParagraphIndentation, SeparatesOffFromNumericZeroAndMigratesLegacySettings) {
+  EXPECT_EQ(paragraphIndentWidth(PARAGRAPH_INDENT_OPTION_OFF), PARAGRAPH_INDENT_OFF);
+  EXPECT_EQ(paragraphIndentWidth(PARAGRAPH_INDENT_OPTION_ZERO), 0);
+  EXPECT_EQ(paragraphIndentWidth(PARAGRAPH_INDENT_OPTION_ONE), 1);
+  EXPECT_EQ(paragraphIndentWidth(PARAGRAPH_INDENT_OPTION_FIVE), 5);
+
+  EXPECT_EQ(migrateParagraphIndentOption(false, 0, true), PARAGRAPH_INDENT_OPTION_ZERO);
+  EXPECT_EQ(migrateParagraphIndentOption(false, 0, false), PARAGRAPH_INDENT_OPTION_TWO);
+  EXPECT_EQ(migrateParagraphIndentOption(true, 0, false), PARAGRAPH_INDENT_OPTION_OFF);
+  EXPECT_EQ(migrateParagraphIndentOption(true, 2, true), PARAGRAPH_INDENT_OPTION_TWO);
+  EXPECT_EQ(migrateParagraphIndentOption(true, 5, false), PARAGRAPH_INDENT_OPTION_FIVE);
+  EXPECT_EQ(migrateParagraphIndentOption(true, -1, false), PARAGRAPH_INDENT_OPTION_ZERO);
+  EXPECT_EQ(migrateParagraphIndentOption(true, 300, false), PARAGRAPH_INDENT_OPTION_FIVE);
+}
+
+TEST(ParagraphIndentation, OffFollowsCssWhileZeroAndPositiveOverrideIt) {
+  const ScopedTempDir tempDir;
+  const std::string htmlPath = (tempDir.path() / "indent.xhtml").string();
+  const std::string cssPath = (tempDir.path() / "indent.css").string();
+  const std::string html =
+      "<html><body><p class='first'>First</p><p>Second</p>"
+      "<p style='text-indent: 2em'>Third</p><div>Fourth</div>"
+      "<p style='text-indent: -1em; padding-left: 2em'>Fifth</p></body></html>";
+  const std::string stylesheet = "p { text-indent: 1.5em } p.first { text-indent: 0 }";
+  for (const auto& [path, content] : {std::pair{htmlPath, html}, std::pair{cssPath, stylesheet}}) {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    ASSERT_EQ(file.write(content.data(), content.size()), content.size());
+  }
+
+  CssParser cssParser(tempDir.path().string());
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(cssPath.c_str(), "rb"));
+    ASSERT_EQ(cssParser.loadFromStream(file), CssParser::ParseResult::Complete);
+  }
+  GfxRenderer renderer;
+  for (const bool cssEnabled : {false, true}) {
+    for (const uint8_t option : {PARAGRAPH_INDENT_OPTION_OFF, PARAGRAPH_INDENT_OPTION_ZERO,
+                                 PARAGRAPH_INDENT_OPTION_TWO}) {
+      SCOPED_TRACE(testing::Message() << "cssEnabled=" << cssEnabled << ", option=" << static_cast<int>(option));
+      const uint8_t indent = paragraphIndentWidth(option);
+      ChapterHtmlSlimParser parser(nullptr, htmlPath, renderer, 0, 1.0f, false, 0, 200, 200, false, false, true, {},
+                                   cssEnabled, "", "", 0, {}, nullptr, cssEnabled ? &cssParser : nullptr);
+      parser.setParagraphIndentSpaces(indent);
+      std::vector<int> offsets;
+      parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
+        for (const auto& element : page->elements) {
+          if (element->getTag() != TAG_PageLine) continue;
+          const auto* block = static_cast<const PageLine&>(*element).getBlock();
+          if (block->wordCount() > 0) offsets.push_back(block->wordXpos(0));
+        }
+      };
+      ASSERT_TRUE(parser.parseAndBuildPages());
+
+      if (option == PARAGRAPH_INDENT_OPTION_OFF) {
+        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{0, 18, 24, 0, -12})
+                                      : (std::vector<int>{0, 0, 0, 0, 0}));
+      } else if (option == PARAGRAPH_INDENT_OPTION_ZERO) {
+        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{0, 0, 0, 0, -12})
+                                      : (std::vector<int>{0, 0, 0, 0, 0}));
+      } else {
+        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{8, 8, 8, 8, -12})
+                                      : (std::vector<int>{8, 8, 8, 8, 8}));
+      }
+    }
+  }
 }
 
 TEST(TextSpacingLayout, TrackingSeparatesCjkTokensAndScalesWordSpaces) {
@@ -2094,7 +3226,8 @@ TEST(TextSpacingLayout, CachedPageRestoresSpacing) {
   ParsedText text(false, false, style);
   text.addWord("一二三", EpdFontFamily::REGULAR);
   text.addWord("四五", EpdFontFamily::REGULAR);
-  const auto path = (std::filesystem::temp_directory_path() / "crosspoint-text-spacing.bin").string();
+  const ScopedTempDir tempDir;
+  const auto path = (tempDir.path() / "text-spacing.bin").string();
   unsigned lines = 0;
   text.layoutAndExtractLines(
       renderer, 0, 200,
@@ -2124,7 +3257,6 @@ TEST(TextSpacingLayout, CachedPageRestoresSpacing) {
       },
       true, -2, 50);
   EXPECT_EQ(lines, 1u);
-  std::filesystem::remove(path);
 }
 
 TEST_F(ChapterHtmlSlimParserTest, ParserAppliesTextSpacingToParagraphs) {
@@ -2316,4 +3448,101 @@ TEST(TextDecorationPosition, UnderlineStaysBelowBaseline) {
     line->render(renderer, 0, 0, 20);
     EXPECT_EQ(renderer.lastLineY, 34);
   });
+}
+
+TEST_F(ChapterHtmlSlimParserTest, BionicProtectsInlineWordsAndRubyAcrossPages) {
+  const std::string html =
+      "<html><body><p>reading 가나다라</p><p>rea<i>ding</i> "
+      "<ruby>한글<rt>hangul</rt></ruby> <b>author</b> "
+      "<u>underlined</u> <span style='font-size:150%'>sized</span></p></body></html>";
+  const ScopedTempDir tempDir;
+  filepath = (tempDir.path() / "crosstwins-bionic-parser.xhtml").string();
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+    ASSERT_EQ(file.write(html.data(), html.size()), html.size());
+  }
+  parser.focusReadingEnabled = true;
+  parser.currentTextBlock = std::make_unique<ParsedText>(false, true, BlockStyle{}, 0, 0);
+  parser.setBionicReadingStage(0);
+  parser.paragraphIndentSpaces = 0;
+  parser.viewportWidth = 120;
+  parser.viewportHeight = 32;
+  unsigned pages = 0;
+  parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
+    ++pages;
+    for (const auto& element : page->elements) element->render(renderer, 0, 0, 0);
+  };
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  EXPECT_GT(pages, 1u);
+  bool sawLatin = false, sawHangul = false, sawAuthor = false;
+  for (const auto& draw : renderer.textDraws) {
+    if (draw.text == "re") {
+      EXPECT_TRUE(draw.style & EpdFontFamily::BOLD);
+      sawLatin = true;
+    }
+    if (draw.text == "가") {
+      EXPECT_TRUE(draw.style & EpdFontFamily::BOLD);
+      sawHangul = true;
+    }
+    if (draw.text == "author") {
+      EXPECT_TRUE(draw.style & EpdFontFamily::BOLD);
+      sawAuthor = true;
+    }
+    if (draw.text == "rea" || draw.text == "ding" || draw.text == "한글" || draw.text == "sized")
+      EXPECT_FALSE(draw.style & EpdFontFamily::BOLD);
+  }
+  EXPECT_TRUE(sawLatin);
+  EXPECT_TRUE(sawHangul);
+  EXPECT_TRUE(sawAuthor);
+  std::filesystem::remove(filepath);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, BionicTxtLineEndWordsShareEpubEmphasis) {
+  class Output : public Print {
+   public:
+    std::string text;
+    size_t write(uint8_t c) override {
+      text.push_back(static_cast<char>(c));
+      return 1;
+    }
+  } out;
+  ASSERT_TRUE(TxtToHtml::stream("bionic.txt", "reading\n가나다라\n", out));
+  const ScopedTempDir tempDir;
+  filepath = (tempDir.path() / "crosstwins-bionic-txt.xhtml").string();
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+    ASSERT_EQ(file.write(out.text.data(), out.text.size()), out.text.size());
+  }
+  parser.focusReadingEnabled = true;
+  parser.setBionicReadingStage(0);
+  parser.currentTextBlock = std::make_unique<ParsedText>(false, true, BlockStyle{}, 0, 0);
+  parser.paragraphIndentSpaces = 0;
+  parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
+    for (const auto& element : page->elements) element->render(renderer, 0, 0, 0);
+  };
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  std::string bold;
+  for (const auto& draw : renderer.textDraws)
+    if (draw.style & EpdFontFamily::BOLD) bold += draw.text;
+  EXPECT_EQ(bold, "re가");
+  std::filesystem::remove(filepath);
+}
+
+TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {
+  GfxRenderer renderer;
+  for (const char* word : {"office", "שָׁלוֹם", "कि", "漢कि"}) {
+    ParsedText text;
+    text.addWord(word, EpdFontFamily::REGULAR);
+    const unsigned before = GfxRenderer::shapingMemoStarts;
+    unsigned lines = 0;
+    text.layoutAndExtractLines(renderer, 0, 200, [&](std::unique_ptr<TextBlock> block, auto) {
+      EXPECT_TRUE(block->valid());
+      ++lines;
+    });
+    EXPECT_GT(lines, 0u);
+    const bool indic = std::strstr(word, "कि") != nullptr;
+    EXPECT_EQ(GfxRenderer::shapingMemoStarts - before, indic ? 1u : 0u) << word;
+  }
 }

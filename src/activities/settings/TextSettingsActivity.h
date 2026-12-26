@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SdCardFontRegistry.h>
+#include <VectorFontSupport.h>
 
 #include <cstdint>
 #include <string>
@@ -12,13 +13,13 @@
 #include "components/themes/BaseTheme.h"
 
 // Reader text settings with a shared live preview pane: tab bar
-// (Font | Size | Layout | Style) is position 0 of the Up/Down nav ring, same
+// (Font | Size | Layout | Style | Access) is position 0 of the Up/Down nav ring, same
 // idiom as SettingsActivity. Family/Size rows apply on Confirm; Layout/Style
 // rows toggle or open an OptionPopup picker. (Tab::Family/Style are the enum
 // names for the Font/Style tabs.)
 class TextSettingsActivity final : public UiTabListActivity {
  public:
-  enum class Tab : uint8_t { Family, Size, Layout, Style, Count };
+  enum class Tab : uint8_t { Family, Size, Layout, Style, ReadingAssistance, Count };
 
   TextSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const SdCardFontRegistry* registry,
                        Tab initialTab = Tab::Family);
@@ -39,7 +40,26 @@ class TextSettingsActivity final : public UiTabListActivity {
     ScreenMargin,
     Count
   };
-  enum class StyleRow { FocusReading, Hyphenation, EmbeddedStyle, AntiAliasing, Count };
+  enum class StyleRow {
+    Hyphenation,
+    EmbeddedStyle,
+    AntiAliasing,
+#if CROSSPOINT_VECTOR_FONTS
+    PublisherFonts,  // option popup, not a checkbox
+#endif
+    Count
+  };
+  enum class AssistanceRow {
+    FocusReading,
+    BionicStrength,
+    ReadingGuidelines,
+    GuidelinePattern,
+    GuidelinePosition,
+    LineTracking,
+    LineTrackingButtons,
+    WidowOrphanControl,
+    Count
+  };
 
   // --- UiTabListActivity contract ---
   int listCount() const override;
@@ -62,11 +82,20 @@ class TextSettingsActivity final : public UiTabListActivity {
   void rebuildSizeList();
   void confirmLayoutRow(int row);
   void confirmStyleRow(int row);
+  void confirmAssistanceRow(int row);
   // Applies the row at the given list index for the active tab (Confirm and tap share this).
   void activateRow(int row);
 
   std::string layoutValueText(int row) const;
+  std::string styleRowValueText(StyleRow row) const;
   bool styleRowChecked(int row) const;
+  StyleRow styleRowAt(int row) const;
+  StrId styleRowNameId(StyleRow row) const;
+  std::string assistanceRowValueText(AssistanceRow row) const;
+  bool assistanceRowChecked(int row) const;
+  AssistanceRow assistanceRowAt(int row) const;
+  StrId assistanceRowNameId(AssistanceRow row) const;
+  uint8_t assistanceRowIndentDepth(AssistanceRow row) const;
   // Button-hint label for Confirm at the current ring position.
   const char* confirmLabelText() const;
   void switchTab(int direction = 1);
@@ -79,6 +108,9 @@ class TextSettingsActivity final : public UiTabListActivity {
   // never allocates/frees row storage.
   std::vector<std::string> rowValues_;
   std::vector<freeink::ui::ListItem> rowItems_;
+  std::vector<StyleRow> visibleStyleRows_;
+  std::vector<AssistanceRow> visibleAssistanceRows_;
+  std::vector<char> rowIndentStorage_;
   void rebuildRowItems();
 
   struct FontEntry {

@@ -270,6 +270,12 @@ CrossPoint Reader의 개발을 후원하고 싶으신 분은 다음 페이지를
 
 https://app.royalty.dev/crosspoint-reader/crosspoint-reader
 
+## 소스 빌드와 저장 데이터
+
+Metalio E-Ink 4, EEGO A4, Picco, OnePage 및 Waveshare 개발용 보드 프로필은 소스 빌드용입니다. 공개 펌웨어와 기기별 검증 범위는 릴리스 노트를 기준으로 확인해 주세요.
+
+SD 카드의 `/.crosspoint`에는 설정, 읽던 위치, 북마크 및 클리핑이 저장됩니다. 캐시 정리는 리더 설정에서 실행하고, 폴더 전체를 삭제하기 전에는 사용자 데이터를 백업해 주세요. [파일 형식](docs/file-formats.md)과 [기여 안내](docs/contributing/README.md)를 참고할 수 있습니다.
+
 ## 라이선스
 
 CrossTwins는 CrossPoint Reader의 라이선스 정책을 따릅니다.

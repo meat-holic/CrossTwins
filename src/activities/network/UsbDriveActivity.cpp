@@ -5,15 +5,21 @@
 #include <I18n.h>
 
 #include "MappedInputManager.h"
+#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "components/UITheme.h"
+#include "components/themes/windows31/Windows31Theme.h"
 
 namespace fui = freeink::ui;
 
 void UsbDriveActivity::onEnter() {
   Activity::onEnter();
-  resetUi();
-  app.setScreen(&UsbDriveActivity::driveScreen, this);
+  {
+    RenderLock lock;
+    sdFontSystem.releaseForStorage(renderer);
+    resetUi();
+    app.setScreen(&UsbDriveActivity::driveScreen, this);
+  }
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();
@@ -93,6 +99,7 @@ void UsbDriveActivity::loop() {
   const bool canExitWithInput = state == State::WaitingForHost || startFailed;
   if (canExitWithInput && (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
                            mappedInput.wasPressed(MappedInputManager::Button::Power) || mappedInput.wasHomeGesture())) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Power)) mappedInput.consumePowerGesture();
     restartToHome();
     return;
   }
@@ -107,13 +114,26 @@ void UsbDriveActivity::render(RenderLock&&) {
 
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int pageWidth = renderer.getScreenWidth();
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_USB_DRIVE));
+  const bool windows31 = Windows31Theme::isActive();
+  if (windows31) {
+    GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), "");
+    const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+    const Rect header = UITheme::getInstance().getHeaderRect(renderer, true, false);
+    const Rect frame = Windows31Theme::screenWindowRect(renderer, header.y + header.height, safe.y + safe.height);
+    Windows31Theme::drawWindowFrame(renderer, frame, tr(STR_USB_DRIVE), true);
+  } else {
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_USB_DRIVE));
+  }
 
   renderUi();
 
   if (state == State::WaitingForHost || startFailed) {
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    if (windows31) {
+      Windows31Theme::drawWindows31ButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    } else {
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    }
   }
   renderer.displayBuffer();
 }
@@ -150,9 +170,20 @@ void UsbDriveActivity::buildDriveScreen(UiScreen& screen) const {
   }
 
   const auto& metrics = UITheme::getInstance().getMetrics();
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), static_cast<int16_t>(metrics.contentSidePadding),
-      static_cast<int16_t>(metrics.buttonHintsHeight), static_cast<int16_t>(metrics.contentSidePadding)});
+  if (Windows31Theme::isActive()) {
+    const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+    const Rect header = UITheme::getInstance().getHeaderRect(renderer, true, false);
+    const Rect frame = Windows31Theme::screenWindowRect(renderer, header.y + header.height, safe.y + safe.height);
+    const Rect body = Windows31Theme::windowBodyRect(frame, Windows31Theme::windowTitleBarHeight(renderer));
+    screen.setContentMarginFromScreen(fui::Insets{
+        static_cast<int16_t>(body.y), static_cast<int16_t>(renderer.getScreenWidth() - body.x - body.width),
+        static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), static_cast<int16_t>(body.x)});
+  } else {
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight),
+                                                  static_cast<int16_t>(metrics.contentSidePadding),
+                                                  static_cast<int16_t>(metrics.buttonHintsHeight),
+                                                  static_cast<int16_t>(metrics.contentSidePadding)});
+  }
 
   auto messageStyle = screen.theme().smallText;
   messageStyle.align = fui::TextAlign::Center;

@@ -229,16 +229,17 @@ void tryReadChapterTitle(Reader& reader, const uint64_t fileSize, const uint32_t
 // Reads a constant number of sampled spine/TOC records and immediate LUT boundaries. TOC failures
 // leave a valid percentage intact because the chapter label is optional.
 template <typename Reader>
-bool readBookBinProgressSnapshot(Reader& reader, const uint8_t expectedVersion, const uint16_t savedSpine,
-                                 const uint16_t page, const uint16_t totalPages, const bool includeChapter,
-                                 int& percent, char* chapterTitle, const size_t chapterTitleCapacity) {
+bool readBookBinProgressSnapshot(Reader& reader, const uint8_t expectedVersion, const uint8_t compatibleVersion,
+                                 const uint16_t savedSpine, const uint16_t page, const uint16_t totalPages,
+                                 const bool includeChapter, int& percent, char* chapterTitle,
+                                 const size_t chapterTitleCapacity) {
   percent = -1;
   if (chapterTitle && chapterTitleCapacity > 0) chapterTitle[0] = '\0';
 
   const uint64_t fileSize = reader.fileSize64();
   uint8_t header[9];
   if (fileSize < sizeof(header) || !detail::readAt(reader, fileSize, 0, header, sizeof(header)) ||
-      header[0] != expectedVersion) {
+      (header[0] != expectedVersion && header[0] != compatibleVersion)) {
     return false;
   }
 

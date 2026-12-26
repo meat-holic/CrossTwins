@@ -1,8 +1,10 @@
 #include "PngToFramebufferConverter.h"
 
+#include <BitmapHelpers.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
+#include <ImageOpsConfig.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <PNGdec.h>
@@ -12,11 +14,26 @@
 #include <memory>
 #include <new>
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+#include "PortraitImageRows.h"
+#include "PortraitImageWriter.h"
+#endif
+
 #include "DirectPixelWriter.h"
 #include "DitherUtils.h"
 #include "PixelCache.h"
+#include "PngLineToGray.h"
 
 namespace {
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+enum class GrayRowLayout {
+  Source,
+  Destination,
+  PackedIndices,
+  Indices,
+};
+#endif
 
 // Context struct passed through PNGdec callbacks to avoid global mutable state.
 // The draw callback receives this via pDraw->pUser (set by png.decode()).
@@ -44,19 +61,142 @@ struct PngContext {
 
   uint8_t* grayLineBuffer{nullptr};
   uint8_t* alphaLineBuffer{nullptr};
+  Atkinson1BitDitherer* atkinson1BitDitherer{nullptr};
   uint32_t lastYieldMs{0};  // throttle state for yieldDuringDecode()
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+  std::unique_ptr<uint8_t[]> indexedStorage;
+  bool indexedPaletteAttempted{false};
+  portraitImage::LevelRows levelRows;
+  int batchY{0};
+  int batchRows{0};
+  DirectPixelWriter batchPixels{};
+
+  void flushBatch() {
+    if (batchRows == 0) return;
+    portraitImage::writeLevels(batchPixels, levelRows.data(), levelRows.stride(), batchRows, levelRows.width(),
+                               config->x, batchY);
+    batchRows = 0;
+  }
+#endif
 };
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+bool canBatchPortrait(const PngContext& ctx, const DirectPixelWriter& pixels) {
+  return ctx.config->useDithering && !ctx.config->preserveAlpha && !pixels.ditherBw && pixels.fb &&
+         pixels.phyXStepX == 0 && (pixels.phyYStepX == 1 || pixels.phyYStepX == -1) &&
+         (pixels.phyXStepY == 1 || pixels.phyXStepY == -1) && ctx.config->x >= 0 && ctx.config->y >= 0 &&
+         ctx.config->x < ctx.screenWidth && ctx.config->y < ctx.screenHeight && ctx.dstWidth > 0 && ctx.dstHeight > 0;
+}
+
+bool sameBatchTarget(const DirectPixelWriter& a, const DirectPixelWriter& b) {
+  return a.fb == b.fb && a.mode == b.mode && a.absolute == b.absolute && a.ditherBw == b.ditherBw &&
+         a.displayWidthBytes == b.displayWidthBytes && a.originY == b.originY && a.clipRows == b.clipRows &&
+         a.phyXBase == b.phyXBase && a.phyYBase == b.phyYBase && a.phyXStepX == b.phyXStepX &&
+         a.phyYStepX == b.phyYStepX && a.phyXStepY == b.phyXStepY && a.phyYStepY == b.phyYStepY;
+}
+
+void allocatePortraitLevels(PngContext& ctx) {
+  DirectPixelWriter pixels;
+  pixels.init(*ctx.renderer);
+  if (!canBatchPortrait(ctx, pixels)) return;
+  if (ctx.decoder &&
+      (ctx.decoder->getPixelType() == PNG_PIXEL_GRAY_ALPHA || ctx.decoder->getPixelType() == PNG_PIXEL_TRUECOLOR_ALPHA))
+    return;
+  ctx.levelRows.allocate(std::min(ctx.dstWidth, ctx.screenWidth - ctx.config->x), "PNG");
+}
+
+GrayRowLayout convertOpaqueRgbRow(PngContext& ctx, const uint8_t* rgb) {
+  const int width = ctx.levelRows.width();
+  if (width > ctx.srcWidth) {
+    // On horizontal upscales every source sample in the selected prefix is used.
+    const size_t count = (static_cast<uint64_t>(width - 1) * ctx.visibleWidth) / ctx.dstWidth + 1;
+    imageops::rgb24ToGraySpan(rgb + ctx.cropLeft * 3, ctx.grayLineBuffer + ctx.cropLeft, count);
+    return GrayRowLayout::Source;
+  }
+  if (ctx.visibleWidth == ctx.dstWidth) {
+    imageops::rgb24ToGraySpan(rgb + ctx.cropLeft * 3, ctx.grayLineBuffer, width);
+    return GrayRowLayout::Destination;
+  }
+  int srcX = ctx.cropLeft;
+  int error = 0;
+  for (int x = 0; x < width;) {
+    alignas(4) uint8_t packed[48];
+    const int count = std::min(16, width - x);
+    for (int i = 0; i < count; ++i) {
+      memcpy(packed + i * 3, rgb + srcX * 3, 3);
+      error += ctx.visibleWidth;
+      while (error >= ctx.dstWidth) {
+        error -= ctx.dstWidth;
+        ++srcX;
+      }
+    }
+    imageops::rgb24ToGraySpan(packed, ctx.grayLineBuffer + x, count);
+    x += count;
+  }
+  return GrayRowLayout::Destination;
+}
+void preparePortraitRow(PngContext& ctx, const DirectPixelWriter& pixels, DirectCacheWriter* cache, int outY,
+                        GrayRowLayout layout, [[maybe_unused]] const PNGDRAW& draw) {
+  if (ctx.batchRows != 0 && outY != ctx.batchY + ctx.batchRows) ctx.flushBatch();
+  if (ctx.batchRows == 0) {
+    ctx.batchY = outY;
+    ctx.batchPixels = pixels;
+  }
+  auto* row = ctx.levelRows.row(ctx.batchRows);
+  const int width = ctx.levelRows.width();
+  memset(row, 255, ctx.levelRows.stride());
+  switch (layout) {
+    case GrayRowLayout::Destination:
+      memcpy(row, ctx.grayLineBuffer, width);
+      break;
+    case GrayRowLayout::Source:
+      if (ctx.visibleWidth == ctx.dstWidth) {
+        memcpy(row, ctx.grayLineBuffer + ctx.cropLeft, width);
+      } else {
+        int srcX = ctx.cropLeft;
+        int error = 0;
+        for (int x = 0; x < width; ++x) {
+          row[x] = ctx.grayLineBuffer[srcX];
+          error += ctx.visibleWidth;
+          while (error >= ctx.dstWidth) {
+            error -= ctx.dstWidth;
+            ++srcX;
+          }
+        }
+      }
+      break;
+    case GrayRowLayout::PackedIndices:
+      imageops::unpackIndexSpan(draw.pPixels, row, width, static_cast<imageops::IndexDepth>(draw.iBpp), ctx.cropLeft);
+      for (int x = 0; x < width; ++x) row[x] = ctx.indexedStorage[row[x]];
+      break;
+    case GrayRowLayout::Indices: {
+      int srcX = ctx.cropLeft;
+      int error = 0;
+      for (int x = 0; x < width; ++x) {
+        row[x] = ctx.indexedStorage[ctx.grayLineBuffer[srcX]];
+        error += ctx.visibleWidth;
+        while (error >= ctx.dstWidth) {
+          error -= ctx.dstWidth;
+          ++srcX;
+        }
+      }
+      break;
+    }
+  }
+  portraitImage::finishDitheredRow(row, width, ctx.config->x, outY, cache);
+  ++ctx.batchRows;
+  if (ctx.batchRows == portraitImage::batchRows(pixels, ctx.batchY, 8)) ctx.flushBatch();
+}
+#endif
 
 // File I/O callbacks use pFile->fHandle to access the HalFile*,
 // avoiding the need for global file state.
 void* pngOpenWithHandle(const char* filename, int32_t* size) {
-  HalFile* f = new HalFile();
-  if (!Storage.openFileForRead("PNG", std::string(filename), *f)) {
-    delete f;
-    return nullptr;
-  }
-  *size = f->size();
-  return f;
+  auto file = makeUniqueNoThrow<HalFile>();
+  if (!file || !Storage.openFileForRead("PNG", filename, *file)) return nullptr;
+  *size = file->size();
+  return file.release();
 }
 
 void pngCloseWithHandle(void* handle) {
@@ -123,94 +263,48 @@ bool isSupportedBitDepth(int pixelType, int bitsPerSample) {
   return pixelType == PNG_PIXEL_GRAYSCALE || pixelType == PNG_PIXEL_INDEXED;
 }
 
-uint8_t readPackedSample(const uint8_t* pixels, int x, int bitsPerSample) {
-  if (bitsPerSample == 8) return pixels[x];
-
-  const int bitOffset = x * bitsPerSample;
-  const int shift = 8 - bitsPerSample - (bitOffset & 7);
-  const uint8_t mask = (1U << bitsPerSample) - 1;
-  return (pixels[bitOffset >> 3] >> shift) & mask;
-}
-
-uint8_t expandSampleToByte(uint8_t sample, int bitsPerSample) {
-  if (bitsPerSample == 8) return sample;
-  const uint8_t maxSample = (1U << bitsPerSample) - 1;
-  return static_cast<uint8_t>((sample * 255U) / maxSample);
-}
-
 uint8_t alphaThreshold4x4(const int x, const int y) {
   static constexpr uint8_t BAYER_4X4[16] = {0, 128, 32, 160, 192, 64, 224, 96, 48, 176, 16, 144, 240, 112, 208, 80};
   return BAYER_4X4[((y & 0x03) << 2) | (x & 0x03)];
 }
 
-// Convert an entire source line to grayscale and optionally retain alpha.
-// Low-bit-depth grayscale/indexed scanlines are packed most-significant sample first.
-// For indexed PNGs with tRNS chunk, alpha values are stored at palette[768] onwards.
-// Processing the whole line at once improves cache locality and reduces per-pixel overhead.
-void convertLineToGray(const uint8_t* pPixels, uint8_t* grayLine, int width, int pixelType, int bitsPerSample,
-                       uint8_t* palette, int hasAlpha, uint32_t transparentColor, uint8_t* alphaLine) {
-  const auto store = [grayLine, alphaLine](const int x, const uint8_t gray, const uint8_t alpha) {
-    grayLine[x] = alphaLine ? gray : static_cast<uint8_t>((gray * alpha + 255u * (255u - alpha)) / 255u);
-    if (alphaLine) alphaLine[x] = alpha;
-  };
+#if CROSSPOINT_ACCELERATED_IMAGES
+bool useIndexedPalette(PngContext& ctx, const PNGDRAW& draw) {
+  if (ctx.indexedPaletteAttempted) return ctx.indexedStorage != nullptr;
+  if (!draw.pPalette || !isSupportedBitDepth(PNG_PIXEL_INDEXED, draw.iBpp)) return false;
 
-  switch (pixelType) {
-    case PNG_PIXEL_GRAYSCALE:
-      if (bitsPerSample == 8 && !hasAlpha && !alphaLine) {
-        memcpy(grayLine, pPixels, width);
-      } else {
-        for (int x = 0; x < width; x++) {
-          const uint8_t sample = readPackedSample(pPixels, x, bitsPerSample);
-          const uint8_t gray = expandSampleToByte(sample, bitsPerSample);
-          store(x, gray, hasAlpha && sample == static_cast<uint8_t>(transparentColor) ? 0 : 255);
-        }
-      }
-      break;
-
-    case PNG_PIXEL_TRUECOLOR:
-      for (int x = 0; x < width; x++) {
-        const uint8_t* p = &pPixels[x * 3];
-        const uint8_t gray = static_cast<uint8_t>((p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8);
-        const uint32_t color = (static_cast<uint32_t>(p[0]) << 16) | (static_cast<uint32_t>(p[1]) << 8) | p[2];
-        store(x, gray, hasAlpha && color == transparentColor ? 0 : 255);
-      }
-      break;
-
-    case PNG_PIXEL_INDEXED:
-      if (palette) {
-        for (int x = 0; x < width; x++) {
-          const uint8_t idx = readPackedSample(pPixels, x, bitsPerSample);
-          const uint8_t* p = &palette[idx * 3];
-          const uint8_t gray = static_cast<uint8_t>((p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8);
-          store(x, gray, hasAlpha ? palette[768 + idx] : 255);
-        }
-      } else {
-        for (int x = 0; x < width; x++) {
-          store(x, expandSampleToByte(readPackedSample(pPixels, x, bitsPerSample), bitsPerSample), 255);
-        }
-      }
-      break;
-
-    case PNG_PIXEL_GRAY_ALPHA:
-      for (int x = 0; x < width; x++) {
-        store(x, pPixels[x * 2], pPixels[x * 2 + 1]);
-      }
-      break;
-
-    case PNG_PIXEL_TRUECOLOR_ALPHA:
-      for (int x = 0; x < width; x++) {
-        const uint8_t* p = &pPixels[x * 4];
-        const uint8_t gray = static_cast<uint8_t>((p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8);
-        store(x, gray, p[3]);
-      }
-      break;
-
-    default:
-      memset(grayLine, 128, width);
-      if (alphaLine) memset(alphaLine, 255, width);
-      break;
+  // PNGdec has read PLTE and tRNS by the first scanline of a valid indexed PNG.
+  ctx.indexedPaletteAttempted = true;
+  constexpr size_t WORKSPACE_BYTES = 2 * 256;
+  ctx.indexedStorage = makeUniqueNoThrow<uint8_t[]>(WORKSPACE_BYTES);
+  if (!ctx.indexedStorage) {
+    LOG_ERR("PNG", "Failed to allocate indexed palette (%u bytes), using scalar conversion",
+            static_cast<unsigned>(WORKSPACE_BYTES));
+    return false;
   }
+  auto* table = ctx.indexedStorage.get();
+  imageops::prepareIndexedPalette(draw.pPalette, static_cast<imageops::IndexDepth>(draw.iBpp), draw.iHasAlpha != 0,
+                                  ctx.alphaLineBuffer != nullptr, table, table + 256);
+  return true;
 }
+
+GrayRowLayout convertIndexedRow(PngContext& ctx, const PNGDRAW& draw, bool batch) {
+  const auto depth = static_cast<imageops::IndexDepth>(draw.iBpp);
+  if (batch) {
+    if (ctx.visibleWidth == ctx.dstWidth) return GrayRowLayout::PackedIndices;
+    imageops::unpackIndexSpan(draw.pPixels, ctx.grayLineBuffer + ctx.cropLeft, ctx.visibleWidth, depth, ctx.cropLeft);
+    return GrayRowLayout::Indices;
+  }
+  imageops::unpackIndexSpan(draw.pPixels, ctx.grayLineBuffer, ctx.srcWidth, depth);
+  const auto* table = ctx.indexedStorage.get();
+  for (int x = 0; x < ctx.srcWidth; ++x) {
+    const uint8_t index = ctx.grayLineBuffer[x];
+    ctx.grayLineBuffer[x] = table[index];
+    if (ctx.alphaLineBuffer) ctx.alphaLineBuffer[x] = table[256 + index];
+  }
+  return GrayRowLayout::Source;
+}
+#endif
 
 int pngDrawCallback(PNGDRAW* pDraw) {
   PngContext* ctx = reinterpret_cast<PngContext*>(pDraw->pUser);
@@ -241,8 +335,6 @@ int pngDrawCallback(PNGDRAW* pDraw) {
   // PNGdec parses tRNS while decoding, after open() returns, so query the
   // transparent color here rather than caching its pre-decode value.
   const uint32_t transparentColor = ctx->decoder ? ctx->decoder->getTransparentColor() : 0;
-  convertLineToGray(pDraw->pPixels, ctx->grayLineBuffer, srcWidth, pDraw->iPixelType, pDraw->iBpp, pDraw->pPalette,
-                    pDraw->iHasAlpha, transparentColor, ctx->alphaLineBuffer);
 
   // Render scaled rows using Bresenham-style integer stepping (no floating-point division)
   int dstWidth = ctx->dstWidth;
@@ -254,10 +346,35 @@ int pngDrawCallback(PNGDRAW* pDraw) {
   DirectPixelWriter pw;
   pw.init(*ctx->renderer);
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  if (ctx->batchRows != 0 && !sameBatchTarget(ctx->batchPixels, pw)) ctx->flushBatch();
+  const bool batch = !ctx->atkinson1BitDitherer && ctx->levelRows.data() && canBatchPortrait(*ctx, pw) && !pDraw->iHasAlpha &&
+                     pDraw->iPixelType != PNG_PIXEL_GRAY_ALPHA && pDraw->iPixelType != PNG_PIXEL_TRUECOLOR_ALPHA;
+  if (!batch) ctx->flushBatch();
+  GrayRowLayout grayLayout = GrayRowLayout::Source;
+
+  bool converted = false;
+  if (pDraw->iPixelType == PNG_PIXEL_INDEXED && useIndexedPalette(*ctx, *pDraw)) {
+    grayLayout = convertIndexedRow(*ctx, *pDraw, batch);
+    converted = true;
+  }
+  if (!converted && batch && pDraw->iPixelType == PNG_PIXEL_TRUECOLOR && pDraw->iBpp == 8 && !ctx->alphaLineBuffer) {
+    grayLayout = convertOpaqueRgbRow(*ctx, pDraw->pPixels);
+    converted = true;
+  }
+  if (!converted) {
+#endif
+    png_render::convertLineToGray(pDraw->pPixels, ctx->grayLineBuffer, srcWidth,
+                                static_cast<png_render::PixelType>(pDraw->iPixelType), pDraw->iBpp, pDraw->pPalette,
+                                pDraw->iHasAlpha != 0, transparentColor, ctx->alphaLineBuffer);
+#if CROSSPOINT_ACCELERATED_IMAGES
+  }
+#endif
+
   for (int dstY = firstDstY; dstY < endDstY; dstY++) {
     ctx->lastDstY = dstY;
     int outY = ctx->config->y + dstY;
-    if (outY >= ctx->screenHeight) continue;
+    if (!ctx->atkinson1BitDitherer && outY >= ctx->screenHeight) continue;
 
     pw.beginRow(outY);
 
@@ -277,12 +394,24 @@ int pngDrawCallback(PNGDRAW* pDraw) {
       }
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (batch) {
+      preparePortraitRow(*ctx, pw, caching ? &cw : nullptr, outY, grayLayout, *pDraw);
+      continue;
+    }
+#endif
+
     int srcX = ctx->cropLeft;
     int error = 0;
 
     for (int dstX = 0; dstX < dstWidth; dstX++) {
       int outX = outXBase + dstX;
-      if (outX < screenWidth) {
+      if (ctx->atkinson1BitDitherer) {
+        const bool black = ctx->atkinson1BitDitherer->processPixel(ctx->grayLineBuffer[srcX], dstX) == 0;
+        if (outX >= 0 && outX < screenWidth && outY >= 0 && outY < ctx->screenHeight) {
+          ctx->renderer->drawPixel(outX, outY, black);
+        }
+      } else if (outX < screenWidth) {
         const uint8_t alpha = ctx->alphaLineBuffer ? ctx->alphaLineBuffer[srcX] : 255;
         if (alpha >= 8 && alpha > alphaThreshold4x4(outX, outY)) {
           uint8_t gray = ctx->grayLineBuffer[srcX];
@@ -305,6 +434,7 @@ int pngDrawCallback(PNGDRAW* pDraw) {
         srcX++;
       }
     }
+    if (ctx->atkinson1BitDitherer) ctx->atkinson1BitDitherer->nextRow();
   }
 
   return 1;
@@ -339,6 +469,16 @@ bool PngToFramebufferConverter::getDimensionsStatic(const std::string& imagePath
 
 bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath, GfxRenderer& renderer,
                                                     const RenderConfig& config) {
+  return decodeToFramebufferImpl(imagePath, renderer, config, OutputMode::Standard);
+}
+
+bool PngToFramebufferConverter::decodeToFramebufferAtkinson1Bit(const std::string& imagePath, GfxRenderer& renderer,
+                                                                const RenderConfig& config) {
+  return decodeToFramebufferImpl(imagePath, renderer, config, OutputMode::MinimalAtkinsonOneBit);
+}
+
+bool PngToFramebufferConverter::decodeToFramebufferImpl(const std::string& imagePath, GfxRenderer& renderer,
+                                                        const RenderConfig& config, const OutputMode outputMode) {
   LOG_DBG("PNG", "Decoding PNG: %s", imagePath.c_str());
 
   size_t freeHeap = ESP.getFreeHeap();
@@ -400,6 +540,11 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
     ctx.dstHeight = (int)(ctx.visibleHeight * ctx.scale);
   }
   ctx.lastDstY = -1;  // Reset row tracking
+  const bool atkinson1Bit = outputMode == OutputMode::MinimalAtkinsonOneBit;
+  if (atkinson1Bit && (renderer.getRenderMode() != GfxRenderer::BW || ctx.dstWidth <= 0 || ctx.dstHeight <= 0)) {
+    LOG_ERR("PNG", "Minimal background Atkinson rendering requires a non-empty B/W target");
+    return false;
+  }
 
   const int pixelType = png->getPixelType();
   const int bitsPerSample = png->getBpp();
@@ -422,6 +567,16 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
     return false;
   }
 
+  std::unique_ptr<Atkinson1BitDitherer> atkinsonDitherer;
+  if (atkinson1Bit) {
+    atkinsonDitherer = makeUniqueNoThrow<Atkinson1BitDitherer>(ctx.dstWidth);
+    if (!atkinsonDitherer || !atkinsonDitherer->isValid()) {
+      LOG_ERR("PNG", "Failed to allocate PNG Atkinson row state for width=%d", ctx.dstWidth);
+      return false;
+    }
+    ctx.atkinson1BitDitherer = atkinsonDitherer.get();
+  }
+
   // The converter expands each source row to 8-bit grayscale before dithering,
   // so this scratch buffer is sized by source pixels even when PNGdec reads a
   // packed 1/2/4-bit row internally.
@@ -436,7 +591,7 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
   // tRNS chunks are parsed during decode(), so hasAlpha() is not reliable yet
   // for color-key and indexed transparency. Reserve the alpha line whenever
   // the caller requests preservation; opaque pixels simply store alpha 255.
-  const bool retainAlpha = config.preserveAlpha;
+  const bool retainAlpha = config.preserveAlpha && !atkinson1Bit;
   const size_t lineBufferBytes = grayBufSize * (retainAlpha ? 2u : 1u);
   auto lineBuffers = makeUniqueNoThrow<uint8_t[]>(lineBufferBytes);
   if (!lineBuffers) {
@@ -452,7 +607,7 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
   // unlike the old full-image buffer it neither competes with the ~44KB decoder
   // nor forces larger images to skip caching - which previously meant a full
   // re-decode on every one of an image page's ~14 render passes.
-  ctx.caching = !config.preserveAlpha && !config.cachePath.empty();
+  ctx.caching = !atkinson1Bit && !config.preserveAlpha && !config.cachePath.empty();
   if (ctx.caching) {
     if (!ctx.cache.begin(config.cachePath, ctx.dstWidth, ctx.dstHeight, config.x, config.y, 1)) {
       LOG_ERR("PNG", "Failed to start cache stream, continuing without caching");
@@ -460,9 +615,17 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
     }
   }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  allocatePortraitLevels(ctx);
+#endif
+
   unsigned long decodeStart = millis();
   ctx.lastYieldMs = decodeStart;
   rc = png->decode(&ctx, 0);
+#if CROSSPOINT_ACCELERATED_IMAGES
+  // Match scalar partial-frame output even when decoding stops before a full batch.
+  ctx.flushBatch();
+#endif
   unsigned long decodeTime = millis() - decodeStart;
 
   ctx.grayLineBuffer = nullptr;

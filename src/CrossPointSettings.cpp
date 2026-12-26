@@ -1,9 +1,12 @@
 #include "CrossPointSettings.h"
 
 #include <BlePageTurnerJson.h>
+#include <BoardConfig.h>
+#include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <ObfuscationUtils.h>
+#include <VectorFontSupport.h>
 
 #include <algorithm>
 #include <cstring>
@@ -17,9 +20,9 @@
 #include "SettingsList.h"
 #include "fontIds.h"
 #include "util/MinimalHomeSettingsJson.h"
-#include "util/ParagraphIndentMigration.h"
 #include "util/PluginLocations.h"
 #include "util/ReaderLineSpacingJson.h"
+#include "util/UiFontSettingsJson.h"
 
 static_assert(minimal_home_settings::kAlignmentCount == CrossPointSettings::MINIMAL_MENU_ALIGNMENT_COUNT);
 static_assert(minimal_home_settings::kDefaultAlignment == CrossPointSettings::MINIMAL_MENU_ALIGN_LEFT);
@@ -41,16 +44,22 @@ void copyToField(char* dest, const char* src, const size_t maxLen) {
 void CrossPointSettings::validateFrontButtonMapping(CrossPointSettings& settings) {
   const uint8_t mapping[] = {settings.frontButtonBack, settings.frontButtonConfirm, settings.frontButtonLeft,
                              settings.frontButtonRight};
-  for (size_t i = 0; i < 4; i++) {
+  // Without Left/Right keys the remap screen is hidden, so a mapping carried over
+  // on the SD card from another device could not be undone on this one.
+  bool valid = BoardConfig::hasHorizontalKeys();
+  for (size_t i = 0; valid && i < 4; i++) {
     for (size_t j = i + 1; j < 4; j++) {
       if (mapping[i] == mapping[j]) {
-        settings.frontButtonBack = FRONT_HW_BACK;
-        settings.frontButtonConfirm = FRONT_HW_CONFIRM;
-        settings.frontButtonLeft = FRONT_HW_LEFT;
-        settings.frontButtonRight = FRONT_HW_RIGHT;
-        return;
+        valid = false;
+        break;
       }
     }
+  }
+  if (!valid) {
+    settings.frontButtonBack = FRONT_HW_BACK;
+    settings.frontButtonConfirm = FRONT_HW_CONFIRM;
+    settings.frontButtonLeft = FRONT_HW_LEFT;
+    settings.frontButtonRight = FRONT_HW_RIGHT;
   }
 }
 
@@ -95,6 +104,11 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   forEachBaseSetting(visit);
   reader_line_spacing::writeJson(doc, s.lineSpacing);
 
+  // Keep old firmware readable: its 0 still means no forced indent and cannot
+  // represent the new distinction between Off and numeric zero.
+  const uint8_t legacyIndent = s.getParagraphIndentSpaces();
+  doc["paragraphIndentSpaces"] = legacyIndent == PARAGRAPH_INDENT_OFF ? 0 : legacyIndent;
+
   // Front button remap — managed by RemapFrontButtons sub-activity, not in SettingsList.
   doc["frontButtonBack"] = frontButtonBack;
   doc["frontButtonConfirm"] = frontButtonConfirm;
@@ -108,6 +122,11 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   if (sdFontFamilyName[0] != '\0') {
     doc["sdFontFamilyName"] = sdFontFamilyName;
   }
+  if (uiFontFamilyName[0] || !legacyUiFontPath[0]) {
+    doc["uiFontFamilyName"] = uiFontFamilyName;
+  } else {
+    doc["uiSdFontPath"] = legacyUiFontPath;
+  }
   // Dictionary folder name — uses dynamic getter/setter in SettingsList, save manually
   if (dictionaryName[0] != '\0') {
     doc["dictionaryName"] = dictionaryName;
@@ -119,6 +138,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   // The theme picker maps display positions separately on boards without PSRAM.
   doc["uiTheme"] = uiTheme;
   minimal_home_settings::writeJson(doc, minimalMenuAlignment, minimalHomeBackgroundPath);
+  doc["doublePwrBtn"] = doublePwrBtn;
 
   // Language -- managed by LanguageSelectActivity, not in SettingsList.
   // Stored as an ISO code string for stability across enum reorders.
@@ -210,6 +230,12 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
                                                  sizeof(minimalHomeBackgroundPath));
   needsResave |= reader_line_spacing::readJson(doc, lineSpacing, LINE_COMPRESSION_COUNT, LINE_SPACING_120);
 
+  // Keep landscape swapping opt-in when loading older settings.
+  if (doc["sideButtonFollowOrientation"].isNull()) {
+    sideButtonFollowOrientation = 0;
+    needsResave = true;
+  }
+
   // Plugin System did not exist in older settings files. Preserve the behavior
   // of users who already have SD plugins installed, while keeping the new
   // default disabled on clean installs.
@@ -221,8 +247,13 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   const auto indentSpaces = doc["paragraphIndentSpaces"];
   const bool hasSavedWidth = indentSpaces.is<int>();
   const int savedWidth = hasSavedWidth ? indentSpaces.as<int>() : 0;
-  paragraphIndentSpaces = migrateParagraphIndentSpaces(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
-  if (!hasSavedWidth || savedWidth < 0 || savedWidth > 5) needsResave = true;
+  const auto indentOption = doc["paragraphIndentation"];
+  const bool hasSavedOption = indentOption.is<int>() && indentOption.as<int>() >= 0 &&
+                              indentOption.as<int>() < PARAGRAPH_INDENT_OPTION_COUNT;
+  if (!hasSavedOption) {
+    paragraphIndentation = migrateParagraphIndentOption(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
+    needsResave = true;
+  }
 
   // Older files stored one combined touch mode under "touchReaderControls":
   // 0=off, 1=tap, 2=swipe, 3=inverted tap. Split it into the master toggle
@@ -273,6 +304,10 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   longPressMenuFunction = clamp(doc["longPressMenuFunction"] | (uint8_t)LP_MENU_DISABLED,
                                 (uint8_t)LONG_PRESS_MENU_FUNCTION_COUNT, (uint8_t)LP_MENU_DISABLED);
   shortPwrBtn = clamp(doc["shortPwrBtn"] | (uint8_t)IGNORE, (uint8_t)SHORT_PWRBTN_COUNT, (uint8_t)IGNORE);
+  const uint8_t legacyDoublePwrBtn = doc["doubleClickPwrLight"].isNull()         ? defaultDoublePwrBtn()
+                                     : (doc["doubleClickPwrLight"] | (uint8_t)1) ? (uint8_t)PWR_FRONTLIGHT
+                                                                                 : (uint8_t)IGNORE;
+  doublePwrBtn = clamp(doc["doublePwrBtn"] | legacyDoublePwrBtn, (uint8_t)SHORT_PWRBTN_COUNT, defaultDoublePwrBtn());
   if (BoardConfig::hasHomeKey() && doc["homeButtonLongPressAction"].isNull() &&
       !doc["longPressMenuFunction"].isNull()) {
     static constexpr HomeButtonAction LEGACY[] = {HomeButtonAction::Sync,       HomeButtonAction::Ignore,
@@ -288,6 +323,11 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   const char* sfn = doc["sdFontFamilyName"] | "";
   strncpy(sdFontFamilyName, sfn, sizeof(sdFontFamilyName) - 1);
   sdFontFamilyName[sizeof(sdFontFamilyName) - 1] = '\0';
+  const char* savedUiFont = doc["uiFontFamilyName"] | "";
+  copyToField(uiFontFamilyName, strlen(savedUiFont) < sizeof(uiFontFamilyName) ? savedUiFont : "",
+              sizeof(uiFontFamilyName));
+  const char* legacyPath = ui_font_settings::legacyPath(doc, sizeof(uiFontFamilyName), sizeof(legacyUiFontPath));
+  copyToField(legacyUiFontPath, legacyPath ? legacyPath : "", sizeof(legacyUiFontPath));
   if (sdFontFamilyName[0] == '\0') {
     switch (storedFontFamily) {
       case LEGACY_NOTOSERIF:
@@ -325,7 +365,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     needsResave = true;
   }
 
-  if (needsResave) {
+  if (needsResave && !legacyUiFontPath[0]) {
     LOG_DBG("CPS", "Resaving settings to update format");
     requestResave();
   }
@@ -359,7 +399,7 @@ ReaderRenderSpec CrossPointSettings::readerRenderSpec(const uint16_t viewportWid
   spec.characterSpacing = getCharacterSpacing();
   spec.wordSpacingPercent = wordSpacing;
   spec.extraParagraphSpacing = extraParagraphSpacing != 0;
-  spec.paragraphIndentSpaces = paragraphIndentSpaces;
+  spec.paragraphIndentSpaces = getParagraphIndentSpaces();
   spec.paragraphAlignment = paragraphAlignment;
   spec.viewportWidth = viewportWidth;
   spec.viewportHeight = viewportHeight;
@@ -368,7 +408,41 @@ ReaderRenderSpec CrossPointSettings::readerRenderSpec(const uint16_t viewportWid
   // Same layout as Display, so switching between them keeps the section cache.
   spec.imageRendering = imageRendering == IMAGES_DISPLAY_BW ? static_cast<uint8_t>(IMAGES_DISPLAY) : imageRendering;
   spec.focusReadingEnabled = focusReadingEnabled != 0;
+  spec.bionicReadingStage = focusReadingEnabled ? bionicReadingStage : 5;
+  spec.widowOrphanControlEnabled = widowOrphanControlEnabled != 0;
+#if CROSSPOINT_VECTOR_FONTS
+  if (spec.embeddedStyle && publisherFonts <= static_cast<uint8_t>(PublisherFonts::All)) {
+    spec.publisherFonts = static_cast<PublisherFonts>(publisherFonts);
+  }
+#endif
   return spec;
+}
+
+void CrossPointSettings::migrateLegacyUiFont(const SdCardFontRegistry& registry,
+                                             bool (*supportsUiFont)(const SdCardFontFamilyInfo&)) {
+  if (!legacyUiFontPath[0] || uiFontFamilyName[0]) return;
+
+  std::lock_guard<std::mutex> lock(storeMutex);
+  // Patch only the UI font setting, preserving settings unknown to this firmware.
+  JsonDocument doc;
+  if (!readDocFromFile(getFilePath(), doc)) return;
+  const char* familyName =
+      ui_font_settings::migrate(doc, sizeof(uiFontFamilyName), sizeof(legacyUiFontPath), [&](const char* path) {
+        char installedPath[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
+        for (const auto& family : registry.getFamilies()) {
+          if (family.vector || !supportsUiFont(family)) continue;
+          for (const auto& file : family.files) {
+            if (family.filePath(file, installedPath, sizeof(installedPath)) && strcmp(path, installedPath) == 0 &&
+                Storage.exists(installedPath)) {
+              return family.name.c_str();
+            }
+          }
+        }
+        return static_cast<const char*>(nullptr);
+      });
+  if (!familyName || !writeDocToFile(getFilePath(), doc)) return;
+  copyToField(uiFontFamilyName, familyName, sizeof(uiFontFamilyName));
+  legacyUiFontPath[0] = '\0';
 }
 
 float CrossPointSettings::getReaderLineCompression() const {
@@ -409,15 +483,17 @@ void CrossPointSettings::clearSdFontFamily() {
   saveToFile();
 }
 
-int CrossPointSettings::getReaderFontId() const {
+int CrossPointSettings::getReaderFontId() const { return getReaderFontId(fontPointSize); }
+
+int CrossPointSettings::getReaderFontId(const uint8_t pointSize) const {
   // Check SD card font first
   if (sdFontFamilyName[0] != '\0' && sdFontIdResolver) {
-    int id = sdFontIdResolver(sdFontResolverCtx, sdFontFamilyName, fontPointSize);
+    int id = sdFontIdResolver(sdFontResolverCtx, sdFontFamilyName, pointSize);
     if (id != 0) return id;
     // Fall through to built-in if SD font not found
   }
 
   // The built-in family is a single 10 pt resource. SD font resolution above
   // retains the user's selected family and point size when it is available.
-  return UI_FONT_ID;
+  return BUILTIN_READER_FONT_ID;
 }

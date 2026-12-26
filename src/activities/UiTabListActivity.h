@@ -59,6 +59,8 @@ class UiTabListActivity : public UiListActivity {
   // The shared tab band: theme-driven pill treatment (label-hugging Lyra vs
   // full-slot RoundedRaff), Lyra focused band wash, always-on divider.
   void buildTabBar(UiScreen& screen);
+  // Opt-in variant for screens whose tab band must stay inside a framed panel.
+  void buildTabBar(UiScreen& screen, const freeink::ui::Rect& backgroundBounds);
   // Ring-aware counterpart of syncListViewport: measures rows, applies the
   // one-shot follow to the remembered row, clamps, and writes
   // props.selectedIndex = ring - 1.
@@ -76,5 +78,6 @@ class UiTabListActivity : public UiListActivity {
   int16_t tabPillMaxPad = 0;
 
  private:
+  void buildTabBarWithBounds(UiScreen& screen, const freeink::ui::Rect* backgroundBounds);
   static void tabActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 };

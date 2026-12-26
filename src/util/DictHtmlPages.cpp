@@ -227,7 +227,7 @@ bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definiti
     parser = makeUniqueNoThrow<ChapterHtmlSlimParser>(
         nullptr, tmpPath, renderer, SETTINGS.getReaderFontId(), SETTINGS.getReaderLineCompression(),
         SETTINGS.extraParagraphSpacing, SETTINGS.paragraphAlignment, viewportWidth, viewportHeight,
-        SETTINGS.hyphenationEnabled, SETTINGS.focusReadingEnabled,
+        SETTINGS.hyphenationEnabled, SETTINGS.focusReadingEnabled, /*widowOrphanControlEnabled=*/true,
         [&pagesOut, &parser, &retainedElements, &limitReason](std::unique_ptr<Page> page, uint16_t, uint16_t,
                                                               uint32_t) {
           if (limitReason) return;
@@ -259,7 +259,8 @@ bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definiti
       LOG_ERR("DHTML", "OOM: ChapterHtmlSlimParser");
     } else {
       parser->setTextSpacing(SETTINGS.getCharacterSpacing(), SETTINGS.wordSpacing);
-      parser->setParagraphIndentSpaces(SETTINGS.paragraphIndentSpaces);
+      parser->setBionicReadingStage(SETTINGS.bionicReadingStage);
+      parser->setParagraphIndentSpaces(SETTINGS.getParagraphIndentSpaces());
       ok = parser->parseAndBuildPages();  // closes the file on both outcomes
     }
   }
