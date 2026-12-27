@@ -87,13 +87,9 @@ void drawCursorPixels(const Rect rect, const int screenWidth, const int screenHe
         const int left = std::max(0, sourceSpans[sourceIndex].left - 1);
         const int right = std::min(screenWidth - 1, sourceSpans[sourceIndex].right + 1);
         for (int x = left; x <= right; ++x) {
-          bool inOutline = false;
-          for (size_t bodyIndex = 0; bodyIndex < bodyCount; ++bodyIndex) {
-            if (x >= bodySpans[bodyIndex].left && x <= bodySpans[bodyIndex].right) {
-              inOutline = true;
-              break;
-            }
-          }
+          const bool inOutline =
+              std::any_of(bodySpans.begin(), bodySpans.begin() + bodyCount,
+                          [x](const CursorPixelSpan& span) { return x >= span.left && x <= span.right; });
           if (!inOutline) drawPixel(x, y, CursorPixelLayer::Halo);
         }
       }

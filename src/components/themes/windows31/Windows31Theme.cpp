@@ -401,7 +401,8 @@ int Windows31Theme::windowTitleBarHeight(const GfxRenderer& renderer) {
 
 bool Windows31Theme::isActive() { return UITheme::getInstance().isThemeActive(CrossPointSettings::WINDOWS_31); }
 
-void Windows31Theme::drawWindowFrame(GfxRenderer& renderer, const Rect rect, const char* title, const bool active) {
+void Windows31Theme::drawWindowFrame(const GfxRenderer& renderer, const Rect rect, const char* title,
+                                     const bool active) {
   drawWindowFrameInternal(renderer, rect, windowTitleBarHeight(renderer), title, active);
 }
 
@@ -556,7 +557,7 @@ void Windows31Theme::drawHomeRecentBooks(GfxRenderer& renderer, const Rect rect,
   renderer.setClipRect(previousClip[0], previousClip[1], previousClip[2], previousClip[3]);
 }
 
-bool Windows31Theme::redrawHomeSelection(GfxRenderer& renderer, const windows31_home::Layout& layout,
+bool Windows31Theme::redrawHomeSelection(const GfxRenderer& renderer, const windows31_home::Layout& layout,
                                          const std::vector<RecentBook>& recentBooks, const int* progress,
                                          const size_t progressCount, const int previousSelectorIndex,
                                          const int selectedSelectorIndex, const int menuItemCount,

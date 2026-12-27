@@ -31,7 +31,7 @@ class Windows31Theme final : public BaseTheme {
   static windows31_home::Layout homeLayout(const GfxRenderer& renderer, int menuItemCount);
   static bool isActive();
   static int windowTitleBarHeight(const GfxRenderer& renderer);
-  static void drawWindowFrame(GfxRenderer& renderer, Rect rect, const char* title, bool active);
+  static void drawWindowFrame(const GfxRenderer& renderer, Rect rect, const char* title, bool active);
   static void drawMessageIcon(const GfxRenderer& renderer, Rect rect, windows31_ui::MessageIcon icon);
   static Rect screenWindowRect(const GfxRenderer& renderer, int topEdge, int bottomEdge, int sideInset = 8);
   static Rect windowBodyRect(Rect windowRect, int titleBarHeight);
@@ -42,7 +42,7 @@ class Windows31Theme final : public BaseTheme {
 
   void drawHomeRecentBooks(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
                            int selectorIndex, const int* progress, size_t progressCount) const override;
-  bool redrawHomeSelection(GfxRenderer& renderer, const windows31_home::Layout& layout,
+  bool redrawHomeSelection(const GfxRenderer& renderer, const windows31_home::Layout& layout,
                            const std::vector<RecentBook>& recentBooks, const int* progress, size_t progressCount,
                            int previousSelectorIndex, int selectedSelectorIndex, int menuItemCount,
                            const std::function<std::string(int index)>& buttonLabel,

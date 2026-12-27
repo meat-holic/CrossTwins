@@ -503,8 +503,6 @@ void CrossPointWebServerActivity::renderServerRunning(const Rect* const windowBo
   const auto pageWidth = renderer.getScreenWidth();
   const bool windows31 = windowBody != nullptr;
   const int contentX = windows31 ? windowBody->x + metrics.contentSidePadding : metrics.contentSidePadding;
-  const int contentWidth = windows31 ? std::max(0, windowBody->width - metrics.contentSidePadding * 2)
-                                     : pageWidth - metrics.contentSidePadding * 2;
   const auto oldClip = renderer.getClipRect();
   if (!isApMode) {
     renderWifiIndicator(metrics.topPadding + metrics.headerHeight);

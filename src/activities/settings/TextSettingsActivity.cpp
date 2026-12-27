@@ -694,7 +694,7 @@ TextSettingsActivity::AssistanceRow TextSettingsActivity::assistanceRowAt(const 
                                                                            : AssistanceRow::Count;
 }
 
-StrId TextSettingsActivity::assistanceRowNameId(const AssistanceRow row) const {
+StrId TextSettingsActivity::assistanceRowNameId(const AssistanceRow row) {
   switch (row) {
     case AssistanceRow::FocusReading:
       return StrId::STR_FOCUS_READING;
@@ -718,7 +718,7 @@ StrId TextSettingsActivity::assistanceRowNameId(const AssistanceRow row) const {
   return StrId::STR_NONE_OPT;
 }
 
-uint8_t TextSettingsActivity::assistanceRowIndentDepth(const AssistanceRow row) const {
+uint8_t TextSettingsActivity::assistanceRowIndentDepth(const AssistanceRow row) {
   switch (row) {
     case AssistanceRow::FocusReading:
     case AssistanceRow::ReadingGuidelines:

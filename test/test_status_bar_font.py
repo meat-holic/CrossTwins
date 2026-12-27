@@ -29,6 +29,7 @@ assert "SECTION_FILE_VERSION = 82" in (ROOT / "lib/Epub/Epub/SectionCacheFormat.
 harness = r"""
 #include <algorithm>
 #include <cassert>
+#include <cstdint>
 #include <cstdio>
 #include <map>
 #include <optional>

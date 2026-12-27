@@ -94,8 +94,8 @@ class TextSettingsActivity final : public UiTabListActivity {
   std::string assistanceRowValueText(AssistanceRow row) const;
   bool assistanceRowChecked(int row) const;
   AssistanceRow assistanceRowAt(int row) const;
-  StrId assistanceRowNameId(AssistanceRow row) const;
-  uint8_t assistanceRowIndentDepth(AssistanceRow row) const;
+  static StrId assistanceRowNameId(AssistanceRow row);
+  static uint8_t assistanceRowIndentDepth(AssistanceRow row);
   // Button-hint label for Confirm at the current ring position.
   const char* confirmLabelText() const;
   void switchTab(int direction = 1);

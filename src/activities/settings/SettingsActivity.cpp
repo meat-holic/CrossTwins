@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <numeric>
 
 #include "AboutActivity.h"
 #include "BleSettingsActivity.h"
@@ -283,10 +284,11 @@ void SettingsActivity::onEnter() {
 // pointers in place.
 void SettingsActivity::rebuildRowItems() {
   rowIndentStorage_.clear();
-  size_t indentBytes = 0;
-  for (const auto& setting : settings) {
-    if (setting.indentDepth > 0) indentBytes += indentedSettingLabelSize(I18N.get(setting.nameId), setting.indentDepth);
-  }
+  const size_t indentBytes =
+      std::accumulate(settings.begin(), settings.end(), size_t{0}, [](size_t total, const SettingInfo& setting) {
+        if (setting.indentDepth == 0) return total;
+        return total + indentedSettingLabelSize(I18N.get(setting.nameId), setting.indentDepth);
+      });
   rowIndentStorage_.reserve(indentBytes);
 
   rowValues_.assign(settings.size(), std::string());
